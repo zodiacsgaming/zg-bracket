@@ -224,6 +224,9 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   .side.b { text-align: left; align-items: flex-start; }
 }
 
+/* Divider inside a dialog, e.g. between signing in and changing a password. */
+hr.sep { border: 0; border-top: 1px solid var(--line, #26262e); margin: 18px 0 14px; }
+
 </style>
 </head>
 <body>
@@ -597,7 +600,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: '', role: null, configured: true
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -636,10 +639,11 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     apply: function (data) {
       data.tournaments = data.tournaments || {};
       this.cache = data; this.rev = Number(data.rev) || 0; this.lastFetch = Date.now();
-      if (data.configured === false) state.configured = false;
+      if (data.claimed !== undefined) state.claimed = !!data.claimed;
+      if (data.claimOpen !== undefined) state.claimOpen = !!data.claimOpen;
       if (IS_STAFF && this.key) {
         if (data.role) { state.role = data.role; this.mode = 'write'; state.mode = 'write'; state.keyError = ''; }
-        else if (data.role === null && data.configured !== false) { this.keyFailed('Wrong password.'); }
+        else if (data.role === null && state.claimed) { this.keyFailed('Wrong password.'); }
       }
       this.emit();
     },
@@ -654,6 +658,36 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       this.key = null; this.saveKey(null); this.mode = 'readonly'; state.mode = 'readonly'; state.role = null;
       state.keyError = msg || 'The staff password was refused. Enter it again.';
       render();
+    },
+    /* First run: set the owner and staff passwords from the site itself. */
+    claim: async function (owner, staff) {
+      var res;
+      try {
+        res = await fetch(SITE.api, {
+          method: 'POST', cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ claim: { owner: owner, staff: staff } })
+        });
+      } catch (e) { throw userErr('Could not reach the server. Check your connection and try again.'); }
+      var body = await res.json().catch(function () { return null; });
+      if (!res.ok) throw userErr((body && body.message) || 'Could not set the password (' + res.status + ').');
+      return true;
+    },
+    /* The owner changing either password later. */
+    setPasswords: async function (next) {
+      if (!this.key) throw userErr('Enter the owner password first.');
+      var res;
+      try {
+        res = await fetch(SITE.api, {
+          method: 'POST', cache: 'no-store',
+          headers: { 'content-type': 'application/json', 'x-staff-key': this.key },
+          body: JSON.stringify({ passwords: next })
+        });
+      } catch (e) { throw userErr('Could not reach the server. Check your connection and try again.'); }
+      var body = await res.json().catch(function () { return null; });
+      if (res.status === 401) { this.keyFailed('Wrong password.'); throw userErr('Wrong password.'); }
+      if (!res.ok) throw userErr((body && body.message) || 'Could not change the password (' + res.status + ').');
+      return body;
     },
     /* One save at a time; the server rejects a save built on a stale copy, and we replay it once. */
     save: async function (mutate, tries) {
@@ -672,7 +706,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
         });
       } catch (e) { throw userErr('Could not reach the server. Check your connection and try again.'); }
       if (res.status === 401) { this.keyFailed('Wrong staff password.'); throw userErr('Wrong staff password.'); }
-      if (res.status === 503) { this.keyFailed('No staff password is set on the site yet.'); throw userErr('No staff password is set on the site yet.'); }
+      if (res.status === 503) { this.keyFailed('No password has been set on this site yet.'); throw userErr('No password has been set on this site yet.'); }
       if (res.status === 409) {
         var body = await res.json().catch(function () { return null; });
         if (body && body.current) this.apply(body.current);
@@ -702,7 +736,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
 
   /* ---------- routing ---------- */
-  var APP_VERSION = '4.1';
+  var APP_VERSION = '5.0';
   var currentHash = '', lastNav = 0;
   function parseHashString(h) {
     var m;
@@ -848,7 +882,8 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   function modeBanner() {
     if (!IS_STAFF) return '';
     if (state.keyError) return '<div class="banner warn"><span>⚠️<\/span><span><b>' + esc(state.keyError) + '<\/b> <button class="linkbtn" data-action="openSettings">Open settings<\/button><\/span><\/div>';
-    if (!state.configured) return '<div class="banner warn"><span>⚠️<\/span><span><b>No passwords are set on the site yet.<\/b> The organizer sets OWNER_KEY and STAFF_KEY in the site settings.<\/span><\/div>';
+    if (!state.claimed && state.claimOpen) return '<div class="banner warn"><span>🔑<\/span><span><b>This site has no password yet.<\/b> Set the owner password now — whoever sets it first owns this site. <button class="linkbtn" data-action="openSettings">Set it now<\/button><\/span><\/div>';
+    if (!state.claimed) return '<div class="banner warn"><span>⚠️<\/span><span><b>No password has been set, and the window to set one has closed.<\/b> Ask Claude for a fresh deploy, then set it straight away.<\/span><\/div>';
     if (state.mode !== 'write') return '<div class="banner"><span>🔑<\/span><span><b>Read only.<\/b> Enter your password once to score on this device. <button class="linkbtn" data-action="openSettings">Enter password<\/button><\/span><\/div>';
     if (state.role === 'staff') return '<div class="banner info"><span>👤<\/span><span>Signed in as <b>staff<\/b>: you can enter results. Creating, deleting and team changes need the owner password.<\/span><\/div>';
     return '';
@@ -1223,12 +1258,42 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
   function settingsHTML(md) {
     var on = state.mode === 'write';
-    return '<div class="dhead"><h2 id="dlgTitle">Password<\/h2>' + (on ? '<span class="chip chip-green">' + esc(state.role === 'owner' ? 'Owner' : 'Staff') + '<\/span>' : '<span class="chip chip-yellow">Not set<\/span>') + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>' +
+    var close = '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>';
+
+    /* Nobody owns this site yet: set both passwords here, once. */
+    if (!state.claimed) {
+      if (!state.claimOpen) {
+        return '<div class="dhead"><h2 id="dlgTitle">Set the password<\/h2>' + close +
+          '<div class="banner warn"><span>⚠️<\/span><span>The window for setting the first password has closed. Ask Claude for a fresh deploy, then come straight back here.<\/span><\/div>' +
+          '<div class="row" style="justify-content:flex-end"><button class="btn btn-ghost" data-action="closeModal">Close<\/button><\/div>';
+      }
+      return '<div class="dhead"><h2 id="dlgTitle">Set the passwords<\/h2><span class="chip chip-yellow">First run<\/span>' + close +
+        '<p class="muted small">Nobody owns this site yet. Choose both passwords now — <b>whoever sets them first owns the site<\/b>, so do it before you send anyone the link.<\/p>' +
+        (state.keyError ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(state.keyError) + '<\/span><\/div>' : '') +
+        field('Owner password — full control', '<input class="input" type="password" data-draft="owner" placeholder="At least 6 characters" autocomplete="new-password" autofocus>') +
+        field('Staff password — results only', '<input class="input" type="password" data-draft="staff" placeholder="At least 6 characters" autocomplete="new-password">') +
+        '<p class="muted small">They must be different. You can change either one later, right here, with the owner password.<\/p>' +
+        '<div class="row"><button class="btn btn-primary" data-action="claimSite" data-busy>Set passwords<\/button><span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>';
+    }
+
+    var html = '<div class="dhead"><h2 id="dlgTitle">Password<\/h2>' + (on ? '<span class="chip chip-green">' + esc(state.role === 'owner' ? 'Owner' : 'Staff') + '<\/span>' : '<span class="chip chip-yellow">Not entered<\/span>') + close +
       '<p class="muted small">Enter the <b>owner<\/b> password for full control, or the <b>staff<\/b> password to enter results only. Kept in this browser only; it never appears in the page.<\/p>' +
       (state.keyError ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(state.keyError) + '<\/span><\/div>' : '') +
-      field('Password', '<input class="input" type="password" data-draft="value" placeholder="Owner or staff password" autocomplete="current-password" autofocus>') +
-      '<div class="row"><button class="btn btn-primary" data-action="saveToken">Save<\/button>' + (on ? '<button class="btn btn-danger" data-action="clearToken">Forget it on this device<\/button>' : '') + '<span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>' +
-      '<p class="muted small">Forgot it, or want to change it? The owner sets them in the site settings as OWNER_KEY and STAFF_KEY.<\/p>';
+      field('Password', '<input class="input" type="password" data-draft="value" placeholder="Owner or staff password" autocomplete="current-password"' + (on ? '' : ' autofocus') + '>') +
+      '<div class="row"><button class="btn btn-primary" data-action="saveToken">Save<\/button>' + (on ? '<button class="btn btn-danger" data-action="clearToken">Forget it on this device<\/button>' : '') + '<span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>';
+
+    /* The owner can change either password from here — no dashboard, ever. */
+    if (state.role === 'owner') {
+      html += '<hr class="sep">' +
+        '<h3 style="margin:0 0 6px">Change a password<\/h3>' +
+        '<p class="muted small">Fill in only the one you want to change. Everyone using the old password will be signed out and will need the new one.<\/p>' +
+        field('New owner password', '<input class="input" type="password" data-draft="newOwner" placeholder="Leave blank to keep it" autocomplete="new-password">') +
+        field('New staff password', '<input class="input" type="password" data-draft="newStaff" placeholder="Leave blank to keep it" autocomplete="new-password">') +
+        '<div class="row"><button class="btn btn-primary" data-action="changePasswords" data-busy>Change<\/button><\/div>';
+    } else {
+      html += '<p class="muted small">Forgot it, or want it changed? Only the owner can change the passwords, from this same box.<\/p>';
+    }
+    return html;
   }
   function matchModalHTML(md) {
     var t = state.t; if (!t) return '<p>Loading…<\/p>';
@@ -1407,6 +1472,31 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       setTimeout(function () { location.reload(); }, 700);
     },
     clearToken: function () { Store.saveKey(null); popModal(); toast('Removed. Reloading…'); setTimeout(function () { location.reload(); }, 700); },
+    claimSite: async function () {
+      var md = topModal();
+      var owner = (md.owner || '').trim(), staff = (md.staff || '').trim();
+      if (owner.length < 6 || staff.length < 6) { toast('Both passwords need at least 6 characters.', 'err'); return; }
+      if (owner === staff) { toast('The owner and staff passwords must be different.', 'err'); return; }
+      await Store.claim(owner, staff);
+      if (!Store.saveKey(owner)) { toast('Set, but this browser would not remember it (private mode?).', 'err'); return; }
+      popModal();
+      toast('Passwords set. You are the owner. Reloading…', 'ok');
+      setTimeout(function () { location.reload(); }, 900);
+    },
+    changePasswords: async function () {
+      var md = topModal();
+      var owner = (md.newOwner || '').trim(), staff = (md.newStaff || '').trim();
+      var next = {};
+      if (owner) next.owner = owner;
+      if (staff) next.staff = staff;
+      if (!next.owner && !next.staff) { toast('Fill in the password you want to change.', 'err'); return; }
+      if ((next.owner && next.owner.length < 6) || (next.staff && next.staff.length < 6)) { toast('A password needs at least 6 characters.', 'err'); return; }
+      await Store.setPasswords(next);
+      if (next.owner) Store.saveKey(next.owner);
+      popModal();
+      toast(next.owner && next.staff ? 'Both passwords changed.' : next.owner ? 'Owner password changed.' : 'Staff password changed. Tell your admin the new one.', 'ok');
+      if (next.owner) setTimeout(function () { location.reload(); }, 900);
+    },
     deleteTournamentById: async function (el) {
       var id = el.getAttribute('data-id'), name = el.getAttribute('data-name') || 'this tournament';
       var ok = await confirmDialog({ title: 'Delete "' + esc(name) + '"?', body: '<p>Teams, bracket and results are deleted for everyone. This cannot be undone.<\/p>', ok: 'Delete', danger: true });
