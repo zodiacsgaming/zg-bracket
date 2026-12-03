@@ -597,7 +597,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: ''
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: '', role: null, configured: true
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -613,14 +613,17 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       state.mode = this.mode;
       await this.load(true);
       var self = this;
-      this.timer = setInterval(function () { if (!document.hidden && !state.busy) self.load(false); }, 20000);
+      this.timer = setInterval(function () { if (!document.hidden && !state.busy) self.load(false); }, 25000);
       document.addEventListener('visibilitychange', function () { if (!document.hidden) self.load(false); });
     },
     load: async function (first) {
       try {
-        var res = await fetch(SITE.api + '?t=' + Date.now(), { cache: 'no-store' });
+        var headers = this.key ? { 'x-staff-key': this.key } : undefined;
+        var q = SITE.api + '?t=' + Date.now() + (this.cache && !first ? '&since=' + this.rev : '');
+        var res = await fetch(q, { cache: 'no-store', headers: headers });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var data = await res.json();
+        if (data.unchanged) { this.lastFetch = Date.now(); this.offline = false; return; }
         this.apply(data);
         state.loadTimeout = false;
         this.offline = false;
@@ -633,6 +636,11 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     apply: function (data) {
       data.tournaments = data.tournaments || {};
       this.cache = data; this.rev = Number(data.rev) || 0; this.lastFetch = Date.now();
+      if (data.configured === false) state.configured = false;
+      if (IS_STAFF && this.key) {
+        if (data.role) { state.role = data.role; this.mode = 'write'; state.mode = 'write'; state.keyError = ''; }
+        else if (data.role === null && data.configured !== false) { this.keyFailed('Wrong password.'); }
+      }
       this.emit();
     },
     emit: function () {
@@ -643,7 +651,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     subscribeList: function (cb) { this.cbs.list = cb; if (this.cache) this.emit(); },
     subscribeTournament: function (id, cb) { this.tId = id; this.cbs.t = id ? cb : null; if (id && this.cache) this.emit(); },
     keyFailed: function (msg) {
-      this.key = null; this.saveKey(null); this.mode = 'readonly'; state.mode = 'readonly';
+      this.key = null; this.saveKey(null); this.mode = 'readonly'; state.mode = 'readonly'; state.role = null;
       state.keyError = msg || 'The staff password was refused. Enter it again.';
       render();
     },
@@ -651,7 +659,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     save: async function (mutate, tries) {
       if (!this.key) throw userErr('Saving needs the staff password. Open the key box and enter it.');
       tries = tries || 0;
-      if (!this.cache || Date.now() - this.lastFetch > 15000) await this.load(false);
+      if (!this.cache || Date.now() - this.lastFetch > 15000) await this.load(true);
       if (!this.cache) throw userErr('Could not reach the brackets. Check your connection.');
       var next = clone(this.cache.tournaments || {});
       var out = mutate(next);
@@ -671,6 +679,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
         if (tries >= 2) throw userErr('Someone else saved at the same moment. Try again.');
         return this.save(mutate, tries + 1);
       }
+      if (res.status === 403) { var deny = await res.json().catch(function () { return null; }); throw userErr((deny && deny.message) || 'Only the owner password can do that.'); }
       if (res.status === 413) throw userErr('The brackets are too large. Delete old tournaments.');
       if (!res.ok) throw new Error('Server error ' + res.status);
       this.apply(await res.json());
@@ -693,7 +702,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
 
   /* ---------- routing ---------- */
-  var APP_VERSION = '3.0';
+  var APP_VERSION = '4.1';
   var currentHash = '', lastNav = 0;
   function parseHashString(h) {
     var m;
@@ -816,13 +825,13 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   function modeChip() {
     if (!IS_STAFF) return Store.offline ? '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets"><span class="txt">Offline · retry<\/span><\/button>' : '';
     if (Store.offline) return '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets file"><span class="txt">Offline · retry<\/span><\/button>';
-    if (state.mode === 'write') return '<button class="chip chip-green" data-action="openSettings" title="Staff password saved in this browser"><span class="txt">Staff · can edit<\/span><\/button>';
-    return '<button class="chip chip-yellow" data-action="openSettings" title="Enter the staff password to score"><span class="txt">Read only · sign in<\/span><\/button>';
+    if (state.mode === 'write') return '<button class="chip chip-green" data-action="openSettings" title="Password saved in this browser"><span class="txt">' + (state.role === 'owner' ? 'Owner · full control' : 'Staff · scores only') + '<\/span><\/button>';
+    return '<button class="chip chip-yellow" data-action="openSettings" title="Enter your password to score"><span class="txt">Read only · sign in<\/span><\/button>';
   }
   function renderTopbar() {
     var r = state.route, t = state.t, html = '<header class="topbar">';
     if (r.view === 'home') {
-      html += '<h1>Tournaments<\/h1><span class="grow"><\/span>' + (canEdit() ? '<button class="btn btn-primary" data-action="newTournament">+ New tournament<\/button>' : '');
+      html += '<h1>Tournaments<\/h1><span class="grow"><\/span>' + (canManage() ? '<button class="btn btn-primary" data-action="newTournament">+ New tournament<\/button>' : '');
     } else {
       html += navBtn('tournaments', 'btn btn-ghost btn-sm', ICONS.back + ' Tournaments', 'Back to tournaments');
       if (t) html += '<h1>' + esc(t.name) + '<\/h1>' + tStatusChip(t) + '<span class="chip">' + esc(t.game || '') + ' · ' + esc(t.teamSize || '') + '<\/span><span class="grow"><\/span>' + '<a class="btn btn-sm" href="' + esc(viewerBase() + '#' + t.id) + '" target="_blank" rel="noopener">Player view ↗<\/a>';
@@ -834,11 +843,14 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     var tabs = ['setup', 'teams', 'bracket', 'matches', 'share'];
     return '<nav class="mobile-tabs" aria-label="Sections">' + tabs.map(function (tab) { return navBtn('t-' + t.id + '-' + tab, (r.tab === tab ? 'active' : ''), tab.charAt(0).toUpperCase() + tab.slice(1)); }).join('') + '<\/nav>';
   }
-  function canEdit() { return IS_STAFF && state.mode === 'write'; }
+  function canEdit() { return IS_STAFF && state.mode === 'write'; }          /* may enter results */
+  function canManage() { return canEdit() && state.role === 'owner'; }        /* may create, delete, change teams */
   function modeBanner() {
     if (!IS_STAFF) return '';
     if (state.keyError) return '<div class="banner warn"><span>⚠️<\/span><span><b>' + esc(state.keyError) + '<\/b> <button class="linkbtn" data-action="openSettings">Open settings<\/button><\/span><\/div>';
-    if (state.mode !== 'write') return '<div class="banner"><span>🔑<\/span><span><b>Read only.<\/b> Enter the staff password once to score on this device. <button class="linkbtn" data-action="openSettings">Enter staff password<\/button><\/span><\/div>';
+    if (!state.configured) return '<div class="banner warn"><span>⚠️<\/span><span><b>No passwords are set on the site yet.<\/b> The organizer sets OWNER_KEY and STAFF_KEY in the site settings.<\/span><\/div>';
+    if (state.mode !== 'write') return '<div class="banner"><span>🔑<\/span><span><b>Read only.<\/b> Enter your password once to score on this device. <button class="linkbtn" data-action="openSettings">Enter password<\/button><\/span><\/div>';
+    if (state.role === 'staff') return '<div class="banner info"><span>👤<\/span><span>Signed in as <b>staff<\/b>: you can enter results. Creating, deleting and team changes need the owner password.<\/span><\/div>';
     return '';
   }
 
@@ -867,7 +879,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       return html;
     }
     if (!state.list.length) {
-      html += '<div class="empty"><h2 style="margin-bottom:8px">No tournaments yet<\/h2><p>Create one, add the teams, generate the bracket and share the public link.<\/p>' + (canEdit() ? '<p style="margin-top:14px"><button class="btn btn-primary" data-action="newTournament">+ New tournament<\/button><\/p>' : '') + '<\/div>';
+      html += '<div class="empty"><h2 style="margin-bottom:8px">No tournaments yet<\/h2><p>' + (canManage() ? 'Create one, add the teams, generate the bracket and share the player link.' : 'The owner has not created a bracket yet.') + '<\/p>' + (canManage() ? '<p style="margin-top:14px"><button class="btn btn-primary" data-action="newTournament">+ New tournament<\/button><\/p>' : '') + '<\/div>';
       return html;
     }
     var list = state.list.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
@@ -875,14 +887,14 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       var s = E.summary(t), pmap = pmapOf(t);
       var champ = s.champion && pmap[s.champion] ? pmap[s.champion].name : null;
       return '<div class="tcard" data-action="go" data-hash="t-' + esc(t.id) + '-bracket" role="link" tabindex="0">' +
-        (canEdit() ? '<button class="btn btn-ghost btn-sm btn-icon tdel" data-action="deleteTournamentById" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '" aria-label="Delete tournament" title="Delete tournament">' + ICONS.trash + '<\/button>' : '') +
+        (canManage() ? '<button class="btn btn-ghost btn-sm btn-icon tdel" data-action="deleteTournamentById" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '" aria-label="Delete tournament" title="Delete tournament">' + ICONS.trash + '<\/button>' : '') +
         '<div class="row">' + tStatusChip(t) + '<span class="chip">' + esc(t.game || '') + '<\/span><\/div>' +
         '<h3>' + esc(t.name) + '<\/h3>' +
         '<div class="muted small">' + esc(t.teamSize || '') + ' · ' + (t.participants || []).length + ' teams · ' + (t.matches && t.matches.length ? s.done + '/' + s.playable + ' matches played' : 'bracket not generated') + '<br>Updated ' + esc(fmtWhen(t.updatedAt)) + '<\/div>' +
         (champ ? '<div class="row small"><span>🏆<\/span><b>' + esc(champ) + '<\/b><\/div>' : '') +
         '<\/div>';
     }).join('') + '<\/div>';
-    if (canEdit()) html += '<div class="row"><button class="btn" data-action="newTournament">+ New tournament<\/button><span class="muted small">Delete a tournament with the trash icon on its card, or in its Setup tab.<\/span><\/div>';
+    if (canManage()) html += '<div class="row"><button class="btn" data-action="newTournament">+ New tournament<\/button><span class="muted small">Delete a tournament with the trash icon on its card, or in its Setup tab.<\/span><\/div>';
     return html;
   }
 
@@ -908,9 +920,10 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     var hasBracket = t.matches && t.matches.length > 0;
     var n = t.participants.length;
     var rounds = hasBracket ? E.roundsOf(t.matches) : (n >= 2 ? E.roundLabels(n) : []);
-    var ro = !canEdit();
+    var ro = !canManage();
     var dis = ro ? ' disabled' : '';
     var html = modeBanner();
+    if (canEdit() && ro) html += '<div class="banner info"><span>🔒<\/span><span>Setup is owner-only. You can still enter results in <b>Bracket<\/b> and <b>Matches<\/b>.<\/span><\/div>';
     html += '<div class="grid-2">';
     html += '<div class="card"><h2>General<\/h2>' +
       field('Tournament name', '<input class="input" data-field="name" value="' + esc(t.name) + '" maxlength="80"' + dis + '>') +
@@ -962,7 +975,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
 
   /* ---- Teams ---- */
   function renderTeams(t) {
-    var hasBracket = t.matches && t.matches.length > 0, ro = !canEdit(), n = t.participants.length;
+    var hasBracket = t.matches && t.matches.length > 0, ro = !canManage(), n = t.participants.length;
     var html = modeBanner() + '<div class="grid-2">';
     html += '<div class="card"><h2>Add teams<\/h2>' +
       (hasBracket ? '<div class="banner info"><span>🔒<\/span><span>The lineup is locked while a bracket exists. Names can still be edited. To add or remove teams, reset the bracket in Setup.<\/span><\/div>' :
@@ -1111,16 +1124,16 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
       '<div class="banner info"><span>ℹ️<\/span><span>Post the player link anywhere — Discord, Messenger, Facebook. It opens on any phone with no account. Results appear there within about a minute of you saving them.<\/span><\/div>' +
       '<\/div>';
     html += '<div class="card"><h2>Who can edit<\/h2>' +
-      '<p class="muted small">Anyone who knows the <b>staff password<\/b> can enter scores, create and delete brackets. Everyone else can only watch.<\/p>' +
-      '<div class="table-wrap"><table><thead><tr><th>Person<\/th><th>Gets<\/th><th>Can<\/th><\/tr><\/thead><tbody>' +
-      '<tr><td><b>You<\/b><\/td><td>The staff link + the password<\/td><td>Everything<\/td><\/tr>' +
-      '<tr><td><b>Your admin<\/b><\/td><td>The staff link + the password<\/td><td>Everything<\/td><\/tr>' +
-      '<tr><td><b>Players<\/b><\/td><td>The player link only<\/td><td>Watch, nothing else<\/td><\/tr>' +
+      '<p class="muted small">The server checks the password on every save, so these limits hold even if someone finds the staff link.<\/p>' +
+      '<div class="table-wrap"><table><thead><tr><th>Person<\/th><th>Password<\/th><th>Can<\/th><\/tr><\/thead><tbody>' +
+      '<tr><td><b>You<\/b><\/td><td>Owner password<\/td><td>Everything: create, teams, generate, score, delete<\/td><\/tr>' +
+      '<tr><td><b>Your admin<\/b><\/td><td>Staff password<\/td><td>Enter results only — cannot create, delete or change teams<\/td><\/tr>' +
+      '<tr><td><b>Players<\/b><\/td><td>none<\/td><td>Watch, nothing else<\/td><\/tr>' +
       '<\/tbody><\/table><\/div>' +
-      '<p class="muted small">Give the password only to the one admin you trust; never post it in a group chat. ' + navBtn('settings', 'linkbtn', 'Change it on this device') + '<\/p>' +
+      '<p class="muted small">Never post either password in a group chat. ' + navBtn('settings', 'linkbtn', 'Change it on this device') + '<\/p>' +
       '<\/div><\/div>';
     html += '<div class="card"><h2>Backup<\/h2><p class="muted small">Copy this tournament as JSON, or restore one from a file. Restoring overwrites this tournament.<\/p>' +
-      '<div class="row"><button class="btn" data-action="exportJson">Copy JSON<\/button>' + (canEdit() ? '<label class="btn" for="importFile" style="cursor:pointer">Restore from file…<\/label><input type="file" id="importFile" accept="application/json,.json" class="sr">' : '') + '<\/div>' +
+      '<div class="row"><button class="btn" data-action="exportJson">Copy JSON<\/button>' + (canManage() ? '<label class="btn" for="importFile" style="cursor:pointer">Restore from file…<\/label><input type="file" id="importFile" accept="application/json,.json" class="sr">' : '') + '<\/div>' +
       '<textarea class="input mono small" id="exportBox" readonly style="min-height:120px" aria-label="Tournament JSON">' + esc(JSON.stringify(exportable(t))) + '<\/textarea><\/div>';
     return html;
   }
@@ -1210,12 +1223,12 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
   function settingsHTML(md) {
     var on = state.mode === 'write';
-    return '<div class="dhead"><h2 id="dlgTitle">Staff password<\/h2>' + (on ? '<span class="chip chip-green">Saved<\/span>' : '<span class="chip chip-yellow">Not set<\/span>') + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>' +
-      '<p class="muted small">Enter it once on each device you score from. It is kept in this browser only and never appears in the page, so players can never see it.<\/p>' +
+    return '<div class="dhead"><h2 id="dlgTitle">Password<\/h2>' + (on ? '<span class="chip chip-green">' + esc(state.role === 'owner' ? 'Owner' : 'Staff') + '<\/span>' : '<span class="chip chip-yellow">Not set<\/span>') + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>' +
+      '<p class="muted small">Enter the <b>owner<\/b> password for full control, or the <b>staff<\/b> password to enter results only. Kept in this browser only; it never appears in the page.<\/p>' +
       (state.keyError ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(state.keyError) + '<\/span><\/div>' : '') +
-      field('Staff password', '<input class="input" type="password" data-draft="value" placeholder="Your staff password" autocomplete="current-password" autofocus>') +
+      field('Password', '<input class="input" type="password" data-draft="value" placeholder="Owner or staff password" autocomplete="current-password" autofocus>') +
       '<div class="row"><button class="btn btn-primary" data-action="saveToken">Save<\/button>' + (on ? '<button class="btn btn-danger" data-action="clearToken">Forget it on this device<\/button>' : '') + '<span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>' +
-      '<p class="muted small">Forgot it, or want to change it? The organizer sets it in the site settings under the name STAFF_KEY.<\/p>';
+      '<p class="muted small">Forgot it, or want to change it? The owner sets them in the site settings as OWNER_KEY and STAFF_KEY.<\/p>';
   }
   function matchModalHTML(md) {
     var t = state.t; if (!t) return '<p>Loading…<\/p>';
