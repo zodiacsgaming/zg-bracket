@@ -230,7 +230,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
 <div id="app"></div>
 <div id="modal"></div>
 <div id="toast" aria-live="polite"></div>
-<script>window.ZG_SITE = {"repo":"zodiacsgaming/zg-bracket","branch":"main","dataPath":"data/tournaments.json","rawBase":"https://raw.githubusercontent.com/zodiacsgaming/zg-bracket/main/","viewerUrl":"https://zg-bracket.netlify.app/","staffUrl":"https://zg-bracket.netlify.app/staff/","title":"ZG Tournament Bracket","brand":"Tournament<br>Bracket","staff":false};</script>
+<script>window.ZG_SITE = {"api":"/api/data","viewerUrl":"https://zg-bracket.netlify.app/","staffUrl":"https://zg-bracket.netlify.app/staff/","title":"ZG Tournament Bracket","brand":"Tournament<br>Bracket","staff":false};</script>
 <script>
 /* ZG Tournament Bracket — bracket engine.
    Pure functions: no DOM, no database. The same file runs in the page and in node tests. */
@@ -597,62 +597,43 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, tokenError: ''
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: ''
   };
 
-  /* ---------- store: the tournaments file in this site's GitHub repo ---------- */
-  /* Players read it straight from the CDN with no account. Staff save it back with a
-     fine-grained token that lives only in their own browser, never in this page. */
+  /* ---------- store: this site's own /api/data ---------- */
+  /* Players read it with no account. Staff save with the staff password, which is
+     kept only in their own browser and checked by the server on every save. */
   var Store = {
-    mode: 'readonly', token: null, sha: null, cache: null, timer: null, cbs: { list: null, t: null }, tId: null, lastFetch: 0, offline: false,
-    api: function (path, opts) {
-      opts = opts || {};
-      var headers = { 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-      if (this.token) headers.Authorization = 'Bearer ' + this.token;
-      if (opts.body) headers['Content-Type'] = 'application/json';
-      return fetch('https://api.github.com/repos/' + SITE.repo + path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined, cache: 'no-store' });
-    },
-    readToken: function () { try { return localStorage.getItem('zgb:token') || null; } catch (e) { return null; } },
-    saveToken: function (v) { try { if (v) localStorage.setItem('zgb:token', v); else localStorage.removeItem('zgb:token'); return true; } catch (e) { return false; } },
+    mode: 'readonly', key: null, cache: null, rev: 0, timer: null, cbs: { list: null, t: null }, tId: null, lastFetch: 0, offline: false, saving: null,
+    readKey: function () { try { return localStorage.getItem('zgb:key') || null; } catch (e) { return null; } },
+    saveKey: function (v) { try { if (v) localStorage.setItem('zgb:key', v); else localStorage.removeItem('zgb:key'); return true; } catch (e) { return false; } },
     init: async function () {
-      this.token = IS_STAFF ? this.readToken() : null;
-      this.mode = this.token ? 'write' : 'readonly';
+      this.key = IS_STAFF ? this.readKey() : null;
+      this.mode = this.key ? 'write' : 'readonly';
       state.mode = this.mode;
       await this.load(true);
       var self = this;
       this.timer = setInterval(function () { if (!document.hidden && !state.busy) self.load(false); }, 20000);
       document.addEventListener('visibilitychange', function () { if (!document.hidden) self.load(false); });
     },
-    /* The CDN copy is fast and needs no account; the API copy is fresh and carries the sha. */
     load: async function (first) {
       try {
-        var data = null;
-        if (this.token) {
-          var res = await this.api('/contents/' + SITE.dataPath + '?ref=' + encodeURIComponent(SITE.branch));
-          if (res.status === 401 || res.status === 403) { this.tokenFailed(res.status); return; }
-          if (res.status === 404) { this.sha = null; data = { tournaments: {} }; }
-          else if (!res.ok) throw new Error('GitHub ' + res.status);
-          else { var j = await res.json(); this.sha = j.sha; data = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\s/g, ''))))); }
-        } else {
-          var r2 = await fetch(SITE.rawBase + SITE.dataPath + '?t=' + Date.now(), { cache: 'no-store' });
-          if (r2.status === 404) data = { tournaments: {} };
-          else if (!r2.ok) throw new Error('HTTP ' + r2.status);
-          else data = await r2.json();
-        }
-        data.tournaments = data.tournaments || {};
-        this.cache = data; this.lastFetch = Date.now(); this.offline = false;
+        var res = await fetch(SITE.api + '?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var data = await res.json();
+        this.apply(data);
         state.loadTimeout = false;
-        this.emit();
+        this.offline = false;
       } catch (e) {
         this.offline = true;
         if (first) { state.loadTimeout = true; render(); }
         console.warn('load failed', e);
       }
     },
-    tokenFailed: function (status) {
-      this.token = null; this.saveToken(null); this.mode = 'readonly'; state.mode = 'readonly';
-      state.tokenError = status === 401 ? 'The saved key was rejected (expired or revoked). Paste a new one.' : 'The saved key is not allowed to write this repository.';
-      render();
+    apply: function (data) {
+      data.tournaments = data.tournaments || {};
+      this.cache = data; this.rev = Number(data.rev) || 0; this.lastFetch = Date.now();
+      this.emit();
     },
     emit: function () {
       var all = this.cache ? this.cache.tournaments : {};
@@ -661,31 +642,38 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     },
     subscribeList: function (cb) { this.cbs.list = cb; if (this.cache) this.emit(); },
     subscribeTournament: function (id, cb) { this.tId = id; this.cbs.t = id ? cb : null; if (id && this.cache) this.emit(); },
-    /* One write at a time, compare-and-set on the file's sha; a clash re-reads and replays. */
+    keyFailed: function (msg) {
+      this.key = null; this.saveKey(null); this.mode = 'readonly'; state.mode = 'readonly';
+      state.keyError = msg || 'The staff password was refused. Enter it again.';
+      render();
+    },
+    /* One save at a time; the server rejects a save built on a stale copy, and we replay it once. */
     save: async function (mutate, tries) {
-      if (!this.token) throw userErr('Saving needs the staff key. Open Settings and paste it.');
+      if (!this.key) throw userErr('Saving needs the staff password. Open the key box and enter it.');
       tries = tries || 0;
       if (!this.cache || Date.now() - this.lastFetch > 15000) await this.load(false);
-      if (!this.cache) throw userErr('Could not read the current brackets. Check your connection.');
-      var next = clone(this.cache); next.tournaments = next.tournaments || {};
-      var out = mutate(next.tournaments);
-      next.updatedAt = Date.now();
-      var body = JSON.stringify(next, null, 1);
-      if (body.length > 9000000) throw userErr('The brackets file is too large. Delete old tournaments.');
-      var payload = { message: 'bracket update', content: btoa(unescape(encodeURIComponent(body))), branch: SITE.branch };
-      if (this.sha) payload.sha = this.sha;
-      var res = await this.api('/contents/' + SITE.dataPath, { method: 'PUT', body: payload });
-      if (res.status === 409 || res.status === 422) {
-        if (tries >= 2) throw userErr('Someone else saved at the same time. Try again.');
-        await this.load(false);
+      if (!this.cache) throw userErr('Could not reach the brackets. Check your connection.');
+      var next = clone(this.cache.tournaments || {});
+      var out = mutate(next);
+      var res;
+      try {
+        res = await fetch(SITE.api, {
+          method: 'POST', cache: 'no-store',
+          headers: { 'content-type': 'application/json', 'x-staff-key': this.key },
+          body: JSON.stringify({ tournaments: next, baseRev: this.rev })
+        });
+      } catch (e) { throw userErr('Could not reach the server. Check your connection and try again.'); }
+      if (res.status === 401) { this.keyFailed('Wrong staff password.'); throw userErr('Wrong staff password.'); }
+      if (res.status === 503) { this.keyFailed('No staff password is set on the site yet.'); throw userErr('No staff password is set on the site yet.'); }
+      if (res.status === 409) {
+        var body = await res.json().catch(function () { return null; });
+        if (body && body.current) this.apply(body.current);
+        if (tries >= 2) throw userErr('Someone else saved at the same moment. Try again.');
         return this.save(mutate, tries + 1);
       }
-      if (res.status === 401 || res.status === 403) { this.tokenFailed(res.status); throw userErr(state.tokenError || 'The staff key was refused.'); }
-      if (!res.ok) { var txt = await res.text(); throw new Error('GitHub ' + res.status + ': ' + txt.slice(0, 160)); }
-      var done = await res.json();
-      this.sha = done.content && done.content.sha;
-      this.cache = next; this.lastFetch = Date.now();
-      this.emit();
+      if (res.status === 413) throw userErr('The brackets are too large. Delete old tournaments.');
+      if (!res.ok) throw new Error('Server error ' + res.status);
+      this.apply(await res.json());
       return out;
     },
     create: function (t) { stamp(t); return this.save(function (all) { all[t.id] = t; return t; }); },
@@ -705,7 +693,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
 
   /* ---------- routing ---------- */
-  var APP_VERSION = '2.0';
+  var APP_VERSION = '3.0';
   var currentHash = '', lastNav = 0;
   function parseHashString(h) {
     var m;
@@ -828,8 +816,8 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   function modeChip() {
     if (!IS_STAFF) return Store.offline ? '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets"><span class="txt">Offline · retry<\/span><\/button>' : '';
     if (Store.offline) return '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets file"><span class="txt">Offline · retry<\/span><\/button>';
-    if (state.mode === 'write') return '<button class="chip chip-green" data-action="openSettings" title="Staff key saved in this browser"><span class="txt">Staff · can edit<\/span><\/button>';
-    return '<button class="chip chip-yellow" data-action="openSettings" title="Add the staff key to enter scores"><span class="txt">Read only · add key<\/span><\/button>';
+    if (state.mode === 'write') return '<button class="chip chip-green" data-action="openSettings" title="Staff password saved in this browser"><span class="txt">Staff · can edit<\/span><\/button>';
+    return '<button class="chip chip-yellow" data-action="openSettings" title="Enter the staff password to score"><span class="txt">Read only · sign in<\/span><\/button>';
   }
   function renderTopbar() {
     var r = state.route, t = state.t, html = '<header class="topbar">';
@@ -849,8 +837,8 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   function canEdit() { return IS_STAFF && state.mode === 'write'; }
   function modeBanner() {
     if (!IS_STAFF) return '';
-    if (state.tokenError) return '<div class="banner warn"><span>⚠️<\/span><span><b>' + esc(state.tokenError) + '<\/b> <button class="linkbtn" data-action="openSettings">Open settings<\/button><\/span><\/div>';
-    if (state.mode !== 'write') return '<div class="banner"><span>🔑<\/span><span><b>Read only.<\/b> Paste the staff key once to enter scores on this device. <button class="linkbtn" data-action="openSettings">Add the staff key<\/button><\/span><\/div>';
+    if (state.keyError) return '<div class="banner warn"><span>⚠️<\/span><span><b>' + esc(state.keyError) + '<\/b> <button class="linkbtn" data-action="openSettings">Open settings<\/button><\/span><\/div>';
+    if (state.mode !== 'write') return '<div class="banner"><span>🔑<\/span><span><b>Read only.<\/b> Enter the staff password once to score on this device. <button class="linkbtn" data-action="openSettings">Enter staff password<\/button><\/span><\/div>';
     return '';
   }
 
@@ -1118,18 +1106,18 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     var html = modeBanner();
     html += '<div class="grid-2"><div class="card"><h2>Links<\/h2>' +
       field('For players — no account, no sign-in', '<div class="link-box"><input class="input" readonly value="' + esc(pub) + '" aria-label="Player link"><button class="btn" data-action="copy" data-copy="' + esc(pub) + '">Copy<\/button><\/div>') +
-      field('For staff — score entry (needs the staff key)', '<div class="link-box"><input class="input" readonly value="' + esc(staff) + '" aria-label="Staff link"><button class="btn" data-action="copy" data-copy="' + esc(staff) + '">Copy<\/button><\/div>') +
+      field('For staff — score entry (needs the staff password)', '<div class="link-box"><input class="input" readonly value="' + esc(staff) + '" aria-label="Staff link"><button class="btn" data-action="copy" data-copy="' + esc(staff) + '">Copy<\/button><\/div>') +
       field('All brackets, for players', '<div class="link-box"><input class="input" readonly value="' + esc(viewerBase()) + '" aria-label="Player home link"><button class="btn" data-action="copy" data-copy="' + esc(viewerBase()) + '">Copy<\/button><\/div>') +
       '<div class="banner info"><span>ℹ️<\/span><span>Post the player link anywhere — Discord, Messenger, Facebook. It opens on any phone with no account. Results appear there within about a minute of you saving them.<\/span><\/div>' +
       '<\/div>';
     html += '<div class="card"><h2>Who can edit<\/h2>' +
-      '<p class="muted small">Anyone holding the <b>staff key<\/b> can enter scores, create and delete brackets. Everyone else can only watch.<\/p>' +
+      '<p class="muted small">Anyone who knows the <b>staff password<\/b> can enter scores, create and delete brackets. Everyone else can only watch.<\/p>' +
       '<div class="table-wrap"><table><thead><tr><th>Person<\/th><th>Gets<\/th><th>Can<\/th><\/tr><\/thead><tbody>' +
-      '<tr><td><b>You<\/b><\/td><td>The staff link + the key<\/td><td>Everything<\/td><\/tr>' +
-      '<tr><td><b>Your admin<\/b><\/td><td>The staff link + the key<\/td><td>Everything<\/td><\/tr>' +
+      '<tr><td><b>You<\/b><\/td><td>The staff link + the password<\/td><td>Everything<\/td><\/tr>' +
+      '<tr><td><b>Your admin<\/b><\/td><td>The staff link + the password<\/td><td>Everything<\/td><\/tr>' +
       '<tr><td><b>Players<\/b><\/td><td>The player link only<\/td><td>Watch, nothing else<\/td><\/tr>' +
       '<\/tbody><\/table><\/div>' +
-      '<p class="muted small">Give the key only to the one admin you trust; never post it in a group chat. ' + navBtn('settings', 'linkbtn', 'Open key settings') + '<\/p>' +
+      '<p class="muted small">Give the password only to the one admin you trust; never post it in a group chat. ' + navBtn('settings', 'linkbtn', 'Change it on this device') + '<\/p>' +
       '<\/div><\/div>';
     html += '<div class="card"><h2>Backup<\/h2><p class="muted small">Copy this tournament as JSON, or restore one from a file. Restoring overwrites this tournament.<\/p>' +
       '<div class="row"><button class="btn" data-action="exportJson">Copy JSON<\/button>' + (canEdit() ? '<label class="btn" for="importFile" style="cursor:pointer">Restore from file…<\/label><input type="file" id="importFile" accept="application/json,.json" class="sr">' : '') + '<\/div>' +
@@ -1222,12 +1210,12 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
   }
   function settingsHTML(md) {
     var on = state.mode === 'write';
-    return '<div class="dhead"><h2 id="dlgTitle">Staff key<\/h2>' + (on ? '<span class="chip chip-green">Saved<\/span>' : '<span class="chip chip-yellow">Not set<\/span>') + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>' +
-      '<p class="muted small">The key lets this device save scores. It is kept in this browser only — it is never part of the page, so players who open the player link can never see it.<\/p>' +
-      (state.tokenError ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(state.tokenError) + '<\/span><\/div>' : '') +
-      field('Paste the staff key', '<input class="input mono" type="password" data-draft="value" placeholder="github_pat_…" autocomplete="off" autofocus>') +
-      '<div class="row"><button class="btn btn-primary" data-action="saveToken">Save key<\/button>' + (on ? '<button class="btn btn-danger" data-action="clearToken">Remove key from this device<\/button>' : '') + '<span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>' +
-      '<p class="muted small">Lost it? Make a new one at github.com → Settings → Developer settings → Fine-grained tokens, with <b>Contents: Read and write<\/b> on the <b>' + esc((SITE.repo || '').split('/')[1] || 'bracket') + '<\/b> repository only, then paste it here.<\/p>';
+    return '<div class="dhead"><h2 id="dlgTitle">Staff password<\/h2>' + (on ? '<span class="chip chip-green">Saved<\/span>' : '<span class="chip chip-yellow">Not set<\/span>') + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>' +
+      '<p class="muted small">Enter it once on each device you score from. It is kept in this browser only and never appears in the page, so players can never see it.<\/p>' +
+      (state.keyError ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(state.keyError) + '<\/span><\/div>' : '') +
+      field('Staff password', '<input class="input" type="password" data-draft="value" placeholder="Your staff password" autocomplete="current-password" autofocus>') +
+      '<div class="row"><button class="btn btn-primary" data-action="saveToken">Save<\/button>' + (on ? '<button class="btn btn-danger" data-action="clearToken">Forget it on this device<\/button>' : '') + '<span class="grow"><\/span><button class="btn btn-ghost" data-action="closeModal">Cancel<\/button><\/div>' +
+      '<p class="muted small">Forgot it, or want to change it? The organizer sets it in the site settings under the name STAFF_KEY.<\/p>';
   }
   function matchModalHTML(md) {
     var t = state.t; if (!t) return '<p>Loading…<\/p>';
@@ -1401,12 +1389,11 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     openSettings: function () { pushModal({ kind: 'settings', value: '' }); },
     saveToken: function () {
       var md = topModal(); var v = (md.value || '').trim();
-      if (v && !/^(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})$/.test(v)) { toast('That does not look like a GitHub token. It starts with github_pat_ or ghp_.', 'err'); return; }
-      if (!Store.saveToken(v)) { toast('This browser refused to save the key (private mode?).', 'err'); return; }
-      popModal(); toast(v ? 'Key saved on this device. Reloading…' : 'Key removed. Reloading…', 'ok');
+      if (!Store.saveKey(v)) { toast('This browser refused to save it (private mode?).', 'err'); return; }
+      popModal(); toast(v ? 'Saved on this device. Reloading…' : 'Removed. Reloading…', 'ok');
       setTimeout(function () { location.reload(); }, 700);
     },
-    clearToken: function () { Store.saveToken(null); popModal(); toast('Key removed. Reloading…'); setTimeout(function () { location.reload(); }, 700); },
+    clearToken: function () { Store.saveKey(null); popModal(); toast('Removed. Reloading…'); setTimeout(function () { location.reload(); }, 700); },
     deleteTournamentById: async function (el) {
       var id = el.getAttribute('data-id'), name = el.getAttribute('data-name') || 'this tournament';
       var ok = await confirmDialog({ title: 'Delete "' + esc(name) + '"?', body: '<p>Teams, bracket and results are deleted for everyone. This cannot be undone.<\/p>', ok: 'Delete', danger: true });

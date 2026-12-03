@@ -2,10 +2,11 @@
 
 Live tournament brackets for Zodiacs Gaming.
 
-- **Players:** https://zodiacsgaming.github.io/zg-bracket/ — no account, no sign-in, works on any phone.
-- **Staff:** https://zodiacsgaming.github.io/zg-bracket/staff/ — score entry. Needs the staff key, pasted once per device.
+- **Players:** https://zg-bracket.netlify.app/ — no account, no sign-in, works on any phone.
+- **Staff:** https://zg-bracket.netlify.app/staff/ — score entry; asks once for the staff password.
 
-All brackets live in `data/tournaments.json`. The staff page writes it through the GitHub API with a
-fine-grained token that is stored only in the staff member's own browser, never in this repository.
+The brackets are stored by the site itself (`netlify/functions/data.mjs` + Netlify Blobs).
+`GET /api/data` is public. `POST /api/data` requires the `STAFF_KEY` environment variable
+to match, so the password never appears in the pages and players cannot change anything.
 
-Rebuild from source with `node build.js` (source kept outside this repo).
+To change the staff password: Netlify → Project configuration → Environment variables → `STAFF_KEY`.
