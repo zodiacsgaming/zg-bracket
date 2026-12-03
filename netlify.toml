@@ -1,0 +1,12 @@
+# The site is plain static files; nothing to build.
+# Score saves only change data/, which the pages read live from GitHub,
+# so skip a rebuild when that is all that changed.
+[build]
+  publish = "."
+  command = ""
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)data'"
+
+[[headers]]
+  for = "/data/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
