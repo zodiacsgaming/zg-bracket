@@ -826,6 +826,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--pane
     return html + '<\/aside>';
   }
   function modeChip() {
+    if (!IS_STAFF) return Store.offline ? '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets"><span class="txt">Offline · retry<\/span><\/button>' : '';
     if (Store.offline) return '<button class="chip chip-gray" data-action="reload" title="Could not reach the brackets file"><span class="txt">Offline · retry<\/span><\/button>';
     if (state.mode === 'write') return '<button class="chip chip-green" data-action="openSettings" title="Staff key saved in this browser"><span class="txt">Staff · can edit<\/span><\/button>';
     return '<button class="chip chip-yellow" data-action="openSettings" title="Add the staff key to enter scores"><span class="txt">Read only · add key<\/span><\/button>';
