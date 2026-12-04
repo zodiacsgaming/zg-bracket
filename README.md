@@ -1,4 +1,4 @@
-# ZG Tournament Bracket
+# ZG Bracketing System
 
 Live single-elimination brackets for Zodiacs Gaming tournaments.
 
