@@ -28,8 +28,8 @@
 */
 
 /* Replaced at build time. Fixes when the claim window opened. */
-const BUILD_TIME = 1796331515002;
-const CLAIM_WINDOW_MS = 30 * 60 * 1000;
+const BUILD_TIME = 1796358617495;
+const CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const EMPTY = { tournaments: {} };
 const LOCKED = ['name', 'game', 'teamSize', 'desc', 'rules', 'participants', 'settings', 'createdAt'];

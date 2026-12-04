@@ -11,7 +11,7 @@ Both are set **from the site itself**, never from a dashboard.
 
 - On a freshly deployed site nobody owns it yet. The staff page offers to set
   the owner and staff passwords, and the first person to do it owns the site.
-  That offer is only open for 30 minutes after a deploy, so an unclaimed site
+  That offer is only open for 24 hours after a deploy, so an unclaimed site
   cannot be taken later by whoever stumbles on the address. If it closes before
   you get there, redeploy and the window reopens.
 - Afterwards the owner changes either password in the same box.
