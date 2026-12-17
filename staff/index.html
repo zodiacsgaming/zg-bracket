@@ -331,6 +331,10 @@ a { color: var(--gold); }
 .btn-primary:hover:not(:disabled) { background: linear-gradient(100deg, #ffdd4d 0%, #ffd21a 55%, #fcc604 100%); }
 .nav-item.active { color: #ffd21a; }
 
+/* CGS3 leads the lockup on its own; no ZG mark, no staff tag. */
+.brand-event { font-size: 26px; letter-spacing: .05em; padding-top: 0; }
+.brand { padding-top: 6px; }
+
 </style>
 </head>
 <body>
@@ -948,9 +952,7 @@ a { color: var(--gold); }
     var r = state.route, t = state.t;
     var html = '<aside class="sidebar' + (state.sidebarCollapsed ? ' collapsed' : '') + '">';
     html += '<div class="brand"><div class="brand-lock">' +
-      '<div class="brand-top"><div class="brand-mark">ZG<\/div>' +
-      (SITE.event ? '<span class="brand-event">' + esc(SITE.event) + '<\/span>' : '') +
-      (IS_STAFF ? '<span class="brand-staff">Staff<\/span>' : '') + '<\/div>' +
+      (SITE.event ? '<div class="brand-top"><span class="brand-event">' + esc(SITE.event) + '<\/span><\/div>' : '') +
       '<div class="brand-text">' + esc(SITE.brand || 'Tournament<br>Bracketing').replace('&lt;br&gt;', '<br>') + '<\/div>' +
       '<\/div><\/div>';
     html += navItem('tournaments', 'home', 'Tournaments', r.view === 'home');
