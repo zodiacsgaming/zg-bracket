@@ -1591,13 +1591,14 @@ a { color: var(--gold); }
     if (swiss) {
       var warn = window.Swiss.fieldWarning(teamCount, sw);
       html += '<div class="grid-2">' +
-        '<div class="field"><label>Wins to go through<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.winTarget" value="' + sw.winTarget + '"' + lockFormat + '><\/div>' +
-        '<div class="field"><label>Losses to go out<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.lossTarget" value="' + sw.lossTarget + '"' + lockFormat + '><\/div>' +
+        '<div class="field"><label>Wins to go through<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.winTarget" value="' + sw.winTarget + '"' + dis + '><\/div>' +
+        '<div class="field"><label>Losses to go out<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.lossTarget" value="' + sw.lossTarget + '"' + dis + '><\/div>' +
         '<\/div>' +
         '<div class="grid-2">' +
-        '<div class="field"><label>Normal match<\/label>' + boSelect('settings.swiss.bo', sw.bo, lockFormat) + '<\/div>' +
-        '<div class="field"><label>Through-or-out match<\/label>' + boSelect('settings.swiss.boDecider', sw.boDecider, lockFormat) + '<\/div>' +
+        '<div class="field"><label>Normal match<\/label>' + boSelect('settings.swiss.bo', sw.bo, dis) + '<\/div>' +
+        '<div class="field"><label>Through-or-out match<\/label>' + boSelect('settings.swiss.boDecider', sw.boDecider, dis) + '<\/div>' +
         '<\/div>' +
+        (hasBracket ? '<p class="muted small">These stay changeable once the stage has started: they only decide how records are read, so no played match is lost. Rounds already drawn are not redrawn.<\/p>' : '') +
         (teamCount
           ? '<p class="muted small">With ' + teamCount + ' teams at ' + sw.winTarget + '/' + sw.lossTarget + ', about <b>' +
             window.Swiss.expectedAdvancing(teamCount, sw.winTarget, sw.lossTarget) + '<\/b> should come through.<\/p>'
