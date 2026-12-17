@@ -1719,10 +1719,25 @@ a { color: var(--gold); }
       (canEdit() && !m.bye ? ' data-action="openMatch" data-id="' + esc(m.id) + '" role="button" tabindex="0"' : '') + '>' + rows + '<\/div>';
   }
 
+  /* A Swiss match has no place in a bracket tree, so E.label gives "Mundefined".
+     Name it by the round and its order instead. */
+  function mLabel(m) {
+    if (m && m.kind === 'swiss') {
+      var n = String(m.id).match(/^sw(\d+)(?:m(\d+))?/);
+      if (n) return 'R' + n[1] + (n[2] !== undefined ? ' · M' + (Number(n[2]) + 1) : ' · Bye');
+      return 'Swiss';
+    }
+    return E.label(m);
+  }
+  function mRoundName(t, m, rounds) {
+    if (m && m.kind === 'swiss') return 'Round ' + m.round;
+    return m.kind === 'third' ? 'Third place' : rounds[m.round];
+  }
+
   function swissMatchCard(t, m, pmap) {
     var done = E.isDone(m);
     var cls = 'swcard st-' + (m.bye ? 'bye' : m.status) + (canEdit() ? '' : ' ro');
-    var head = '<div class="mhead"><span class="mnum">' + esc(m.id.replace(/^sw/, 'R').replace('m', ' · M')) + '<\/span>' +
+    var head = '<div class="mhead"><span class="mnum">' + esc(mLabel(m)) + '<\/span>' +
       (m.decider ? '<span class="badge b-live">Decider<\/span>' : '') + '<span class="grow"><\/span>' + badge(m) + '<\/div>';
     var body = '';
     m.slots.forEach(function (sl, i) {
@@ -1998,7 +2013,7 @@ a { color: var(--gold); }
       rows.map(function (m) {
         var a = slotText(t, m, m.slots[0], pmap, byId), b = slotText(t, m, m.slots[1], pmap, byId);
         var score = (E.isDone(m) && !m.bye) || m.status === 'live' ? m.scores[0] + ' – ' + m.scores[1] : '';
-        return '<tr class="clickable" data-action="openMatch" data-id="' + esc(m.id) + '"><td class="mono">' + E.label(m) + '<\/td><td class="muted">' + esc(m.kind === 'third' ? 'Third place' : rounds[m.round]) + ' · BO' + m.bestOf + '<\/td>' +
+        return '<tr class="clickable" data-action="openMatch" data-id="' + esc(m.id) + '"><td class="mono">' + esc(mLabel(m)) + '<\/td><td class="muted">' + esc(mRoundName(state.t, m, rounds)) + ' · BO' + m.bestOf + '<\/td>' +
           '<td' + (E.isDone(m) && m.winnerSlot === 0 ? ' style="color:var(--yellow);font-weight:600"' : (a.tbd ? ' class="muted"' : '')) + '>' + esc(a.name) + '<\/td><td class="mono">' + esc(score) + '<\/td>' +
           '<td' + (E.isDone(m) && m.winnerSlot === 1 ? ' style="color:var(--yellow);font-weight:600"' : (b.tbd ? ' class="muted"' : '')) + '>' + esc(b.name) + '<\/td><td>' + badge(m) + '<\/td><td class="muted">' + esc(m.time || '') + '<\/td><\/tr>';
       }).join('') + '<\/tbody><\/table><\/div><\/div>';
@@ -2044,12 +2059,30 @@ a { color: var(--gold); }
     html += '<div class="pub-head"><div class="brand-mark" style="width:52px;height:52px;font-size:18px">ZG<\/div><div><div class="muted small">Zodiacs Gaming · ' + esc(t.game || '') + ' · ' + esc(t.teamSize || '') + '<\/div><h1>' + esc(t.name) + '<\/h1><\/div><span class="grow"><\/span>' + tStatusChip(t) + '<span class="muted small">Updated ' + esc(fmtWhen(t.updatedAt)) + '<\/span>' +
       (IS_STAFF ? '<span class="row" style="flex-basis:100%;gap:8px">' + navBtn('t-' + t.id + '-bracket', 'btn btn-sm', ICONS.back + ' Manage this bracket') + navBtn('tournaments', 'btn btn-ghost btn-sm', 'All tournaments') + '<\/span>' : '<span class="row" style="flex-basis:100%;gap:8px">' + navBtn('tournaments', 'btn btn-ghost btn-sm', '← All brackets') + '<\/span>') + '<\/div>';
     if (t.desc) html += '<p class="muted">' + esc(t.desc) + '<\/p>';
-    html += championBanner(t);
+    if (!isSwiss(t)) html += championBanner(t);
     if (!t.matches || !t.matches.length) {
       html += '<div class="card"><h2>Teams (' + t.participants.length + ')<\/h2>' + (t.participants.length ? '<div class="results">' + t.participants.map(function (p) { return '<div class="rcard"><div class="row">' + avatar(p.name) + '<b>' + esc(p.name) + '<\/b><\/div><\/div>'; }).join('') + '<\/div>' : '<p class="muted">Registration in progress.<\/p>') + '<\/div>';
     } else {
-      html += '<div class="grid-stats">' + stat(s.counts.live, 'Live now') + stat(s.counts.ready, 'Up next') + stat(s.done + ' / ' + s.playable, 'Matches played') + stat(t.participants.length, 'Teams') + '<\/div>';
-      html += '<div class="card bfs" id="bfs"><div class="card-head"><h2>Bracket<\/h2><span class="grow"><\/span>' + bracketToolbar(t, true) + '<\/div><div class="bscroll" id="bscroll">' + bracketHTML(t, true) + '<\/div><\/div>';
+      if (isSwiss(t)) {
+        var SW = window.Swiss, sws = SW.summary(t), swSet = sws.settings;
+        html += '<div class="grid-stats">' + stat(sws.rounds, 'Rounds played') + stat(sws.active, 'Still alive') +
+          stat(sws.advanced, 'Through (' + swSet.winTarget + ' wins)') + stat(sws.eliminated, 'Out (' + swSet.lossTarget + ' losses)') + '<\/div>';
+        html += '<div class="card"><div class="card-head"><h2>Swiss bracket<\/h2><span class="grow"><\/span>' +
+          '<span class="muted small">Win and climb, lose and drop &mdash; through at ' + swSet.winTarget + ' wins, out at ' + swSet.lossTarget + ' losses<\/span><\/div>' +
+          swissBracketHTML(t, pmap) + '<\/div>';
+        html += '<div class="card"><div class="card-head"><h2>Standings<\/h2><span class="grow"><\/span><span class="muted small">Record, then Buchholz<\/span><\/div>' +
+          '<div class="tablewrap tall"><table class="tbl"><thead><tr><th>#<\/th><th>Team<\/th><th>W<\/th><th>L<\/th><th>Buchholz<\/th><th>State<\/th><\/tr><\/thead><tbody>' +
+          SW.standings(t).map(function (r, i) {
+            var pp = pmap[r.id] || { name: r.id };
+            return '<tr class="sw-' + r.state + '"><td class="muted">' + (i + 1) + '<\/td><td><b>' + esc(pp.name) + '<\/b><\/td><td>' + r.w + '<\/td><td>' + r.l + '<\/td>' +
+              '<td class="muted">' + (r.buchholz > 0 ? '+' : '') + r.buchholz + '<\/td><td>' +
+              (r.state === 'advanced' ? '<span class="badge b-ready">Through<\/span>' : r.state === 'eliminated' ? '<span class="badge b-completed">Out<\/span>' : '<span class="badge b-pending">Alive<\/span>') +
+              '<\/td><\/tr>';
+          }).join('') + '<\/tbody><\/table><\/div><\/div>';
+      } else {
+        html += '<div class="grid-stats">' + stat(s.counts.live, 'Live now') + stat(s.counts.ready, 'Up next') + stat(s.done + ' / ' + s.playable, 'Matches played') + stat(t.participants.length, 'Teams') + '<\/div>';
+        html += '<div class="card bfs" id="bfs"><div class="card-head"><h2>Bracket<\/h2><span class="grow"><\/span>' + bracketToolbar(t, true) + '<\/div><div class="bscroll" id="bscroll">' + bracketHTML(t, true) + '<\/div><\/div>';
+      }
       var live = t.matches.filter(function (m) { return m.status === 'live' || m.status === 'ready'; }).sort(function (a, b) { return (a.status === 'live' ? 0 : 1) - (b.status === 'live' ? 0 : 1) || a.num - b.num; });
       var done = t.matches.filter(function (m) { return E.isDone(m) && !m.bye; }).sort(function (a, b) { return lastAt(b) - lastAt(a); });
       html += '<div class="grid-2"><div class="card"><h2>Live and upcoming<\/h2>' + (live.length ? '<div class="results" style="grid-template-columns:1fr">' + live.map(function (m) { return resultCard(t, m, pmap, byId); }).join('') + '<\/div>' : '<p class="muted">Nothing scheduled right now.<\/p>') + '<\/div>';
@@ -2064,7 +2097,7 @@ a { color: var(--gold); }
     var a = slotText(t, m, m.slots[0], pmap, byId), b = slotText(t, m, m.slots[1], pmap, byId);
     var rounds = {}; E.roundsOf(t.matches).forEach(function (r) { rounds[r.round] = r.name; });
     var showScore = (E.isDone(m) && !m.bye) || m.status === 'live';
-    return '<div class="rcard"><div class="row small muted"><span class="mono">' + E.label(m) + '<\/span><span>' + esc(m.kind === 'third' ? 'Third place' : rounds[m.round]) + ' · BO' + m.bestOf + '<\/span><span class="grow"><\/span>' + badge(m) + (m.time ? '<span>' + esc(m.time) + '<\/span>' : '') + '<\/div>' +
+    return '<div class="rcard"><div class="row small muted"><span class="mono">' + esc(mLabel(m)) + '<\/span><span>' + esc(mRoundName(t, m, rounds)) + ' · BO' + m.bestOf + '<\/span><span class="grow"><\/span>' + badge(m) + (m.time ? '<span>' + esc(m.time) + '<\/span>' : '') + '<\/div>' +
       '<div class="row"><span' + (E.isDone(m) && m.winnerSlot === 0 ? ' style="color:var(--yellow);font-weight:700"' : '') + '>' + esc(a.name) + '<\/span><span class="grow"><\/span><b class="mono">' + (showScore ? esc(m.scores[0] + ' – ' + m.scores[1]) : 'vs') + '<\/b><span class="grow"><\/span><span' + (E.isDone(m) && m.winnerSlot === 1 ? ' style="color:var(--yellow);font-weight:700"' : '') + '>' + esc(b.name) + '<\/span><\/div><\/div>';
   }
 
@@ -2172,7 +2205,7 @@ a { color: var(--gold); }
     var a = slotText(t, m, m.slots[0], pmap, byId), b = slotText(t, m, m.slots[1], pmap, byId);
     var done = E.isDone(m), open = (m.status === 'ready' || m.status === 'live'), ro = !canEdit();
     var scores = md.scores || m.scores.slice(), need = E.needWins(m.bestOf);
-    var html = '<div class="dhead"><h2 id="dlgTitle">' + E.label(m) + ' · ' + esc(m.kind === 'third' ? 'Third place' : rounds[m.round]) + ' · Best of ' + m.bestOf + '<\/h2>' + badge(m) + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>';
+    var html = '<div class="dhead"><h2 id="dlgTitle">' + esc(mLabel(m)) + ' · ' + esc(mRoundName(state.t, m, rounds)) + ' · Best of ' + m.bestOf + '<\/h2>' + badge(m) + '<span class="grow"><\/span><button class="btn btn-ghost btn-sm btn-icon" data-action="closeModal" aria-label="Close">✕<\/button><\/div>';
     if (m.bye) html += '<p class="muted">' + (m.round === 1 ? 'Bye: ' + esc(a.name === 'BYE' ? b.name : a.name) + ' advances without playing.' : 'Walkover: no opponent is coming from the other side.') + '<\/p>';
     html += '<div class="versus">' +
       '<div class="side a' + (done && m.winnerSlot === 0 ? ' win' : '') + '"><div class="row">' + (a.tbd ? '' : avatar(a.name)) + '<span class="nm">' + esc(a.name) + '<\/span><\/div>' + (a.seed ? '<span class="muted small">Seed ' + a.seed + '<\/span>' : '') +
