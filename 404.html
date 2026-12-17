@@ -453,6 +453,11 @@ a { color: var(--gold); }
 .swl.win { stroke: rgba(252,198,4,.85); }
 .swl.lose { stroke: rgba(227,38,43,.65); }
 
+/* the Swiss bracket, full screen */
+.swfs:fullscreen { background: var(--bg); padding: 16px; overflow: auto; }
+.swfs:fullscreen .swb-list { max-height: calc(100vh - 230px); }
+.swfs:fullscreen .tablewrap.tall { max-height: calc(100vh - 230px); }
+
 </style>
 </head>
 <body>
@@ -1516,10 +1521,11 @@ a { color: var(--gold); }
 
     /* ---- how the stage is shown: the M6-style bracket, or a flat round list ---- */
     if (sum.rounds) {
-      html += '<div class="card"><div class="card-head">' +
+      html += '<div class="card swfs" id="swfs"><div class="card-head">' +
         '<h2>' + (state.swissLayout === 'list' ? 'Rounds' : 'Swiss bracket') + '<\/h2><span class="grow"><\/span>' +
         '<div class="seg"><button data-action="swissLayout" data-value="bracket" class="' + (state.swissLayout === 'list' ? '' : 'on') + '">Bracket<\/button>' +
-        '<button data-action="swissLayout" data-value="list" class="' + (state.swissLayout === 'list' ? 'on' : '') + '">List<\/button><\/div><\/div>' +
+        '<button data-action="swissLayout" data-value="list" class="' + (state.swissLayout === 'list' ? 'on' : '') + '">List<\/button><\/div>' +
+        fullscreenBtn('swfs') + '<\/div>' +
         '<input class="input" data-draft="search" placeholder="Find a team" value="' + esc(state.search) + '" aria-label="Find a team" style="max-width:260px;margin-bottom:10px">';
       if (state.swissLayout !== 'list') html += swissBracketHTML(t, pmap);
       html += '<\/div>';
@@ -1732,6 +1738,14 @@ a { color: var(--gold); }
   function mRoundName(t, m, rounds) {
     if (m && m.kind === 'swiss') return 'Round ' + m.round;
     return m.kind === 'third' ? 'Third place' : rounds[m.round];
+  }
+
+  /* Enter and leave read from the browser's own state, so the label never
+     disagrees with the screen. */
+  function fullscreenBtn(target) {
+    var on = !!(typeof document !== 'undefined' && document.fullscreenElement);
+    return '<button class="btn btn-sm" data-action="fullscreen" data-target="' + esc(target) + '">' +
+      (on ? 'Exit fullscreen' : 'Fullscreen') + '<\/button>';
   }
 
   function swissMatchCard(t, m, pmap) {
@@ -2067,8 +2081,9 @@ a { color: var(--gold); }
         var SW = window.Swiss, sws = SW.summary(t), swSet = sws.settings;
         html += '<div class="grid-stats">' + stat(sws.rounds, 'Rounds played') + stat(sws.active, 'Still alive') +
           stat(sws.advanced, 'Through (' + swSet.winTarget + ' wins)') + stat(sws.eliminated, 'Out (' + swSet.lossTarget + ' losses)') + '<\/div>';
-        html += '<div class="card"><div class="card-head"><h2>Swiss bracket<\/h2><span class="grow"><\/span>' +
-          '<span class="muted small">Win and climb, lose and drop &mdash; through at ' + swSet.winTarget + ' wins, out at ' + swSet.lossTarget + ' losses<\/span><\/div>' +
+        html += '<div class="card swfs" id="swfs"><div class="card-head"><h2>Swiss bracket<\/h2><span class="grow"><\/span>' +
+          '<span class="muted small">Win and climb, lose and drop &mdash; through at ' + swSet.winTarget + ' wins, out at ' + swSet.lossTarget + ' losses<\/span>' +
+          fullscreenBtn('swfs') + '<\/div>' +
           swissBracketHTML(t, pmap) + '<\/div>';
         html += '<div class="card"><div class="card-head"><h2>Standings<\/h2><span class="grow"><\/span><span class="muted small">Record, then Buchholz<\/span><\/div>' +
           '<div class="tablewrap tall"><table class="tbl"><thead><tr><th>#<\/th><th>Team<\/th><th>W<\/th><th>L<\/th><th>Buchholz<\/th><th>State<\/th><\/tr><\/thead><tbody>' +
@@ -2315,7 +2330,19 @@ a { color: var(--gold); }
     zoomIn: function () { state.zoom = Math.min(2, Math.round((state.zoom + 0.1) * 100) / 100); applyZoom(); },
     zoomOut: function () { state.zoom = Math.max(0.2, Math.round((state.zoom - 0.1) * 100) / 100); applyZoom(); },
     zoomFit: function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } },
-    fullscreen: function () { var sc = $('#bfs') || $('#bscroll'); if (!sc) return; try { var p = sc.requestFullscreen ? sc.requestFullscreen() : null; if (p && p.catch) p.catch(function () { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); }); } catch (e) { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); } },
+    fullscreen: function (el) {
+      var id = (el && el.getAttribute('data-target')) || null;
+      var box = (id && $('#' + id)) || $('#bfs') || $('#swfs') || $('#bscroll');
+      if (document.fullscreenElement) {
+        if (document.exitFullscreen) document.exitFullscreen();
+        return;
+      }
+      if (!box) return;
+      try {
+        var pr = box.requestFullscreen ? box.requestFullscreen() : null;
+        if (pr && pr.catch) pr.catch(function () { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); });
+      } catch (e) { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); }
+    },
     newTournament: function () { pushModal({ kind: 'new' }); },
     createTournament: async function () {
       var name = ($('#ntName') || {}).value || ''; name = name.trim();
@@ -2530,7 +2557,7 @@ a { color: var(--gold); }
     });
     render();
     window.addEventListener('hashchange', onHashChange);
-    document.addEventListener('fullscreenchange', function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } });
+    document.addEventListener('fullscreenchange', function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } if ($('#swfs')) render(); else drawSwissLines(); });
     onRoute();
     await Store.init();
     render();
