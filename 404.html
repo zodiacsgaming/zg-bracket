@@ -404,6 +404,34 @@ a { color: var(--gold); }
 .linkbtn.h2like { font-family: var(--font-head); font-size: 20px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: var(--white); text-decoration: none; }
 .linkbtn.h2like:hover { color: var(--gold); }
 
+/* ---- Swiss bracket: a column per round, a box per record ---- */
+.swb-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; }
+.swb { display: flex; gap: 14px; align-items: flex-start; min-width: min-content; }
+.swb-col { flex: 0 0 236px; display: flex; flex-direction: column; gap: 10px; }
+.swb-colhead { font-family: var(--font-head); font-size: 15px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding-bottom: 2px; border-bottom: 1px solid var(--line-2); }
+.swb-group { border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; background: rgba(255,255,255,.015); }
+.swb-grouphead { display: flex; align-items: center; gap: 6px; padding: 5px 9px; background: var(--panel-2); border-bottom: 1px solid var(--line); font-family: var(--font-head); font-size: 14px; letter-spacing: .05em; }
+.swb-list { max-height: 330px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.swb-m { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; cursor: pointer; }
+.swb-m.ro { cursor: default; }
+.swb-m:hover:not(.ro) { border-color: var(--muted-2); }
+.swb-m.st-live { border-color: var(--red); }
+.swb-m.st-ready { border-color: rgba(252,184,8,.4); }
+.swb-m.hit { outline: 2px solid var(--gold); outline-offset: 1px; }
+.swb-m .mrow { height: 23px; flex: 0 0 23px; font-size: 12px; }
+.swb-m .mrow + .mrow { border-top: 1px solid var(--line-2); }
+.swb-team { display: flex; align-items: center; height: 24px; font-size: 12.5px; border-left: 3px solid transparent; }
+.swb-team .sd { width: 26px; text-align: center; font-size: 9.5px; font-weight: 700; color: var(--muted-2); }
+.swb-team .nm { flex: 1 1 auto; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.swb-team .sc { width: 34px; text-align: center; font-family: var(--font-head); font-weight: 700; }
+.swb-team.win { border-left-color: var(--gold); color: var(--white); }
+.swb-team.win .sc { color: var(--gold); }
+.swb-team.lose { color: var(--muted-2); }
+.swb-none { color: var(--muted-2); font-size: 12px; padding: 8px; text-align: center; }
+.swb-end { flex-basis: 250px; }
+.swb-through .swb-grouphead { background: linear-gradient(100deg, rgba(252,198,4,.22), rgba(252,176,4,.1)); }
+.swb-out .swb-grouphead { background: rgba(227,38,43,.14); }
+
 </style>
 </head>
 <body>
@@ -1084,7 +1112,7 @@ a { color: var(--gold); }
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: 'bracket', busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -1465,6 +1493,18 @@ a { color: var(--gold); }
     }
     html += '<\/div>';
 
+    /* ---- how the stage is shown: the M6-style bracket, or a flat round list ---- */
+    if (sum.rounds) {
+      html += '<div class="card"><div class="card-head">' +
+        '<h2>' + (state.swissLayout === 'list' ? 'Rounds' : 'Swiss bracket') + '<\/h2><span class="grow"><\/span>' +
+        '<div class="seg"><button data-action="swissLayout" data-value="bracket" class="' + (state.swissLayout === 'list' ? '' : 'on') + '">Bracket<\/button>' +
+        '<button data-action="swissLayout" data-value="list" class="' + (state.swissLayout === 'list' ? 'on' : '') + '">List<\/button><\/div><\/div>' +
+        '<input class="input" data-draft="search" placeholder="Find a team" value="' + esc(state.search) + '" aria-label="Find a team" style="max-width:260px;margin-bottom:10px">';
+      if (state.swissLayout !== 'list') html += swissBracketHTML(t, pmap);
+      html += '<\/div>';
+      if (state.swissLayout !== 'list') return html;
+    }
+
     /* ---- the rounds, newest first; only the latest is open ---- */
     for (var rn = sum.rounds; rn >= 1; rn--) {
       var ms = (t.matches || []).filter(function (m) { return Number(m.round) === rn; });
@@ -1493,6 +1533,88 @@ a { color: var(--gold); }
   function swissFilterBtn(v, label) {
     var cur = state.swissView || 'all';
     return '<button data-action="swissView" data-value="' + v + '" class="' + (cur === v ? 'on' : '') + '">' + esc(label) + '<\/button>';
+  }
+
+
+  /* ---- The Swiss bracket, laid out the way M6 and the CS majors show it ----
+     One column per round. Inside a column, a box for every record a team can
+     hold going into that round (0-0, then 1-0 and 0-1, then 2-0, 1-1, 0-2 …),
+     so a team can be followed rightwards as it climbs, and the last column
+     holds the two outcomes: through, and out. */
+  function swissBracketHTML(t, pmap) {
+    var W = window.Swiss;
+    var set = W.settingsOf(t.settings && t.settings.swiss);
+    var maxR = W.maxRound(t);
+    var all = t.matches || [];
+    var html = '<div class="swb-scroll"><div class="swb">';
+
+    for (var r = 1; r <= maxR; r++) {
+      (function (round) {
+        var before = all.filter(function (m) { return Number(m.round) < round; });
+        var rec = W.records(t.participants, before);
+        var ms = all.filter(function (m) { return Number(m.round) === round; });
+        var groups = {}, order = [];
+        ms.forEach(function (m) {
+          var a = m.slots[0] && m.slots[0].pid;
+          var key = (a && rec[a]) ? (rec[a].w + '-' + rec[a].l) : '0-0';
+          if (!groups[key]) { groups[key] = []; order.push(key); }
+          groups[key].push(m);
+        });
+        order.sort(function (a, b) {
+          var A = a.split('-').map(Number), B = b.split('-').map(Number);
+          return B[0] - A[0] || A[1] - B[1];
+        });
+        html += '<div class="swb-col"><div class="swb-colhead">Round ' + round + '<\/div>';
+        order.forEach(function (key) {
+          var list = groups[key];
+          var done = list.filter(function (m) { return E.isDone(m); }).length;
+          html += '<div class="swb-group"><div class="swb-grouphead"><b>' + esc(key) + '<\/b>' +
+            '<span class="grow"><\/span><span class="muted small">' + done + ' / ' + list.length + '<\/span><\/div>' +
+            '<div class="swb-list">';
+          list.forEach(function (m) { html += swbMatch(t, m, pmap); });
+          html += '<\/div><\/div>';
+        });
+        html += '<\/div>';
+      })(r);
+    }
+
+    /* the two ways out */
+    var rows = W.standings(t);
+    var through = rows.filter(function (x) { return x.state === 'advanced'; });
+    var out = rows.filter(function (x) { return x.state === 'eliminated'; });
+    html += '<div class="swb-col swb-end"><div class="swb-colhead">Outcome<\/div>' +
+      '<div class="swb-group swb-through"><div class="swb-grouphead"><b>Through<\/b> <span class="muted small">' + set.winTarget + ' wins<\/span>' +
+      '<span class="grow"><\/span><span class="muted small">' + through.length + '<\/span><\/div><div class="swb-list">' +
+      (through.length ? through.map(function (x) {
+        var p = pmap[x.id] || { name: x.id };
+        return '<div class="swb-team win"><span class="sd">' + x.seed + '<\/span><span class="nm">' + esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
+      }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div>' +
+      '<div class="swb-group swb-out"><div class="swb-grouphead"><b>Out<\/b> <span class="muted small">' + set.lossTarget + ' losses<\/span>' +
+      '<span class="grow"><\/span><span class="muted small">' + out.length + '<\/span><\/div><div class="swb-list">' +
+      (out.length ? out.map(function (x) {
+        var p = pmap[x.id] || { name: x.id };
+        return '<div class="swb-team lose"><span class="sd">' + x.seed + '<\/span><span class="nm">' + esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
+      }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div><\/div>';
+
+    return html + '<\/div><\/div>';
+  }
+
+  function swbMatch(t, m, pmap) {
+    var done = E.isDone(m);
+    var q = (state.search || '').trim().toLowerCase();
+    var cls = 'swb-m st-' + (m.bye ? 'bye' : m.status) + (canEdit() && !m.bye ? '' : ' ro');
+    var rows = '';
+    var hit = false;
+    m.slots.forEach(function (sl, i) {
+      var p = sl.pid ? pmap[sl.pid] : null;
+      var name = p ? p.name : (m.bye ? 'Bye' : 'TBD');
+      if (q && p && name.toLowerCase().indexOf(q) >= 0) hit = true;
+      var rc = 'mrow' + (p ? '' : ' tbd') + (done && !m.bye ? (m.winnerSlot === i ? ' win' : ' lose') : '');
+      rows += '<div class="' + rc + '"><span class="sd">' + (p ? p._seed : '') + '<\/span><span class="nm">' + esc(name) +
+        '<\/span><span class="sc">' + (done && !m.bye ? m.scores[i] : '') + '<\/span><\/div>';
+    });
+    return '<div class="' + cls + (hit ? ' hit' : '') + '"' +
+      (canEdit() && !m.bye ? ' data-action="openMatch" data-id="' + esc(m.id) + '" role="button" tabindex="0"' : '') + '>' + rows + '<\/div>';
   }
 
   function swissMatchCard(t, m, pmap) {
@@ -2102,6 +2224,7 @@ a { color: var(--gold); }
         if (t.format === 'swiss') t.settings.swiss = Object.assign({}, window.Swiss.DEFAULTS, t.settings.swiss || {});
       }, v === 'swiss' ? 'Format set to Swiss stage' : 'Format set to single elimination');
     },
+    swissLayout: function (el) { state.swissLayout = el.getAttribute('data-value'); render(); },
     swissView: function (el) { state.swissView = el.getAttribute('data-value'); render(); },
     swissToggleRound: function (el) { var r = Number(el.getAttribute('data-round')); state.swissRound = state.swissRound === r ? -1 : r; render(); },
     swissOnlyOpen: function (el) { state.swissOnlyOpen = el.getAttribute('data-value') === '1'; render(); },
