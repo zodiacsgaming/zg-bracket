@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZG Bracketing System</title>
-<meta name="description" content="Live tournament brackets by Zodiacs Gaming.">
+<meta name="description" content="Live tournament brackets.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="ZG Bracketing System">
-<meta property="og:description" content="Live tournament brackets by Zodiacs Gaming.">
+<meta property="og:description" content="Live tournament brackets.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tournament-bracket-2fz.pages.dev/">
 <meta property="og:site_name" content="Zodiacs Gaming">
@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Extra+Condensed:wght@600;700;800&family=Saira+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
 <style>
-/* Zodiacs Gaming broadcast look, taken from the vMix overlay theme:
+/* Broadcast look, taken from the overlay theme:
    black with a thin red line, the yellow-to-orange strip, a 25 degree slant,
    and Saira Extra Condensed for display type. */
 :root {
@@ -455,7 +455,6 @@ a { color: var(--gold); }
 
 /* the Swiss bracket, full screen */
 .swfs:fullscreen { background: var(--bg); padding: 16px; overflow: auto; }
-.swfs:fullscreen .swb-list { max-height: calc(100vh - 230px); }
 .swfs:fullscreen .tablewrap.tall { max-height: calc(100vh - 230px); }
 
 /* Full-window, for when the browser refuses its own fullscreen. Below the
@@ -467,8 +466,19 @@ body.bigon { overflow: hidden; }
 }
 .card.big > .card-head { flex: 0 0 auto; }
 .card.big .swb-scroll { flex: 1 1 auto; min-height: 0; }
-.card.big .swb-list { max-height: calc(100vh - 230px); }
-.card.big .tablewrap.tall { max-height: calc(100vh - 230px); }
+.card.big .swb-list, .swfs:fullscreen .swb-list { max-height: var(--listmax, 420px); }
+.card.big .tablewrap.tall { max-height: none; }
+/* every pixel of width counts here, so the padding goes */
+.card.big { padding: 10px 0 0; gap: 10px; }
+.card.big > .card-head { padding: 0 10px; }
+.card.big .swb-scroll { padding: 0 6px 6px; }
+
+/* on a phone the heading and the rule of the stage eat the view: in full
+   window the bracket is what the screen is for */
+@media (max-width: 760px) {
+  .card.big > .card-head h2 { font-size: 15px; }
+  .card.big > .card-head .muted.small { display: none; }
+}
 
 </style>
 </head>
@@ -1150,7 +1160,7 @@ body.bigon { overflow: hidden; }
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: (function () { try { return localStorage.getItem('zgb:swissLayout') || 'bracket'; } catch (e) { return 'bracket'; } })(), big: false, bigTarget: null, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissFit: false, swissRound: 0, swissOnlyOpen: false, swissLayout: (function () { try { return localStorage.getItem('zgb:swissLayout') || 'bracket'; } catch (e) { return 'bracket'; } })(), big: false, bigTarget: null, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -1678,6 +1688,52 @@ body.bigon { overflow: hidden; }
      move down one. Where that step reaches the target it goes to Through or
      Out instead. Drawn as an SVG laid over the columns and measured from the
      boxes themselves, so it survives any column width or box height. */
+  /* The bracket is far wider than a phone, and wider than most laptops once a
+     stage runs five rounds, so Fit scales it down to the width available. It is
+     for seeing the shape; the names stop being readable well before it fits a
+     phone upright, which is what the list view is for. */
+  function applySwissFit() {
+    var sc = document.querySelector('.swb-scroll'), wrap = document.querySelector('.swb');
+    if (!sc || !wrap) return;
+    var cols = wrap.querySelectorAll('.swb-col');
+    wrap.style.zoom = '';
+    wrap.style.removeProperty('--listmax');
+    if (!state.big && !document.fullscreenElement && !state.swissFit) return;
+
+    /* clientWidth counts the padding the bracket cannot use. */
+    var pad = window.getComputedStyle(sc);
+    var availW = sc.clientWidth - (parseFloat(pad.paddingLeft) || 0) - (parseFloat(pad.paddingRight) || 0) - 2;
+    var availH = sc.clientHeight - (parseFloat(pad.paddingTop) || 0) - (parseFloat(pad.paddingBottom) || 0) - 2;
+    if (availW <= 0 || availH <= 0) return;
+
+    /* Capping the lists can put a scrollbar in each column, which makes the
+       bracket wider, which changes the scale, which changes the cap. Two passes
+       settle it; without the second the last column was cut off. */
+    var k = 1;
+    for (var pass = 0; pass < 2; pass++) {
+      if (state.swissFit) {
+        /* scrollWidth stops at the padding edge and misses whatever the last
+           column puts past it, which is how the Outcome column got cut off.
+           The far edge of the furthest column is the honest width. */
+        var r0 = wrap.getBoundingClientRect(), far = 0;
+        var edge = wrap.querySelectorAll('.swb-col, .swb-group, .swb-m, [data-swb]');
+        for (var c = 0; c < edge.length; c++) far = Math.max(far, edge[c].getBoundingClientRect().right - r0.left);
+        var full = Math.max(wrap.scrollWidth, Math.ceil(far));
+        if (full > 0) k = Math.max(0.2, Math.min(1, availW / full));
+      }
+      /* How much of a column is not the scrolling list: the round label and the
+         record boxes above it. Measured, not assumed, because it changes with
+         the round and with how many teams are through. */
+      var chrome = 0;
+      for (var i = 0; i < cols.length; i++) {
+        var list = cols[i].querySelector('.swb-list');
+        chrome = Math.max(chrome, cols[i].offsetHeight - (list ? list.offsetHeight : 0));
+      }
+      wrap.style.setProperty('--listmax', Math.max(160, Math.round(availH / k - chrome)) + 'px');
+    }
+    if (k < 0.999) wrap.style.zoom = k;
+  }
+
   function drawSwissLines() {
     var wrap = document.querySelector('.swb'); if (!wrap) return;
     var svg = wrap.querySelector('.swb-lines');
@@ -1687,8 +1743,12 @@ body.bigon { overflow: hidden; }
       wrap.insertBefore(svg, wrap.firstChild);
     }
     var base = wrap.getBoundingClientRect();
-    var W = Math.max(wrap.scrollWidth, Math.round(base.width));
-    var H = Math.max(wrap.scrollHeight, Math.round(base.height));
+    /* zoom scales what getBoundingClientRect reports, but the SVG inside the
+       bracket is scaled by the same amount, so every measurement is divided
+       back out before it becomes a coordinate. */
+    var k = parseFloat(wrap.style.zoom) || 1;
+    var W = Math.max(wrap.scrollWidth, Math.round(base.width / k));
+    var H = Math.max(wrap.scrollHeight, Math.round(base.height / k));
     svg.setAttribute('width', W); svg.setAttribute('height', H);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
 
@@ -1696,8 +1756,8 @@ body.bigon { overflow: hidden; }
     wrap.querySelectorAll('[data-swb]').forEach(function (el) {
       var r = el.getBoundingClientRect();
       boxes[el.getAttribute('data-swb')] = {
-        x1: r.left - base.left, x2: r.right - base.left,
-        y: r.top - base.top + r.height / 2
+        x1: (r.left - base.left) / k, x2: (r.right - base.left) / k,
+        y: (r.top - base.top + r.height / 2) / k
       };
     });
 
@@ -1766,7 +1826,9 @@ body.bigon { overflow: hidden; }
 
   function fullscreenBtn(target) {
     var on = state.big || !!(typeof document !== 'undefined' && document.fullscreenElement);
-    return '<button class="btn btn-sm" data-action="fullscreen" data-target="' + esc(target) + '">' +
+    return '<button class="btn btn-sm' + (state.swissFit ? ' on' : '') + '" data-action="swissFit">' +
+      (state.swissFit ? 'Actual size' : 'Fit') + '<\/button>' +
+      '<button class="btn btn-sm" data-action="fullscreen" data-target="' + esc(target) + '">' +
       (on ? 'Exit fullscreen' : 'Fullscreen') + '<\/button>';
   }
 
@@ -2087,12 +2149,12 @@ body.bigon { overflow: hidden; }
     var t = state.t;
     var html = '<div class="pub">';
     if (!t) {
-      html += '<div class="pub-head"><div class="brand-mark">ZG<\/div><h1>' + esc(SITE.title || 'Tournament bracket') + '<\/h1><span class="grow"><\/span>' + navBtn('tournaments', 'btn btn-sm', '← All brackets') + '<\/div>';
+      html += '<div class="pub-head"><h1>' + esc(SITE.title || 'Tournament bracket') + '<\/h1><span class="grow"><\/span>' + navBtn('tournaments', 'btn btn-sm', '← All brackets') + '<\/div>';
       html += '<div class="empty">' + (state.tMissing ? 'This bracket does not exist, or it was deleted.' : state.loadTimeout ? 'The bracket could not be loaded. Check your connection and refresh.' : 'Loading…') + '<\/div><\/div>';
       return html;
     }
     var s = E.summary(t), pmap = pmapOf(t), byId = {}; (t.matches || []).forEach(function (m) { byId[m.id] = m; });
-    html += '<div class="pub-head"><div class="brand-mark" style="width:52px;height:52px;font-size:18px">ZG<\/div><div><div class="muted small">Zodiacs Gaming · ' + esc(t.game || '') + ' · ' + esc(t.teamSize || '') + '<\/div><h1>' + esc(t.name) + '<\/h1><\/div><span class="grow"><\/span>' + tStatusChip(t) + '<span class="muted small">Updated ' + esc(fmtWhen(t.updatedAt)) + '<\/span>' +
+    html += '<div class="pub-head"><div><div class="muted small">' + esc([t.game, t.teamSize].filter(Boolean).join(' · ')) + '<\/div><h1>' + esc(t.name) + '<\/h1><\/div><span class="grow"><\/span>' + tStatusChip(t) + '<span class="muted small">Updated ' + esc(fmtWhen(t.updatedAt)) + '<\/span>' +
       (IS_STAFF ? '<span class="row" style="flex-basis:100%;gap:8px">' + navBtn('t-' + t.id + '-bracket', 'btn btn-sm', ICONS.back + ' Manage this bracket') + navBtn('tournaments', 'btn btn-ghost btn-sm', 'All tournaments') + '<\/span>' : '<span class="row" style="flex-basis:100%;gap:8px">' + navBtn('tournaments', 'btn btn-ghost btn-sm', '← All brackets') + '<\/span>') + '<\/div>';
     if (t.desc) html += '<p class="muted">' + esc(t.desc) + '<\/p>';
     if (!isSwiss(t)) html += championBanner(t);
@@ -2140,6 +2202,7 @@ body.bigon { overflow: hidden; }
 
   /* ---- after render: zoom and fit ---- */
   function afterRender() {
+    applySwissFit();
     drawSwissLines();
     var sc = $('#bscroll'); if (!sc) return;
     if (state.zoomAuto) { state.zoom = fitZoom(sc); state.zoomAuto = false; }
@@ -2298,6 +2361,14 @@ body.bigon { overflow: hidden; }
     var action = el.getAttribute('data-action');
     if (actions[action]) { ev.preventDefault(); if (action === 'go') ev.stopPropagation(); actions[action](el, ev); }
   }, true);
+  /* Turning a phone sideways changes the width Fit was computed against, and
+     nothing else re-renders on resize, so the bracket is re-fitted here. */
+  var refitTimer = null;
+  window.addEventListener('resize', function () {
+    if (!document.querySelector('.swb')) return;
+    clearTimeout(refitTimer);
+    refitTimer = setTimeout(function () { applySwissFit(); drawSwissLines(); }, 150);
+  });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && state.big && !topModal()) { setBig(false); return; }
     if (ev.key === 'Escape' && topModal()) { var m = topModal(); if (m.kind === 'confirm') { m.resolve(false); popModal(); } else popModal(); }
@@ -2420,6 +2491,7 @@ body.bigon { overflow: hidden; }
         if (t.format === 'swiss') t.settings.swiss = Object.assign({}, window.Swiss.DEFAULTS, t.settings.swiss || {});
       }, v === 'swiss' ? 'Format set to Swiss stage' : 'Format set to single elimination');
     },
+    swissFit: function () { state.swissFit = !state.swissFit; render(); },
     swissLayout: function (el) {
       state.swissLayout = el.getAttribute('data-value');
       try { localStorage.setItem('zgb:swissLayout', state.swissLayout); } catch (e) { /* private mode */ }
@@ -2590,7 +2662,7 @@ body.bigon { overflow: hidden; }
     });
     render();
     window.addEventListener('hashchange', onHashChange);
-    document.addEventListener('fullscreenchange', function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } if ($('#swfs')) render(); else drawSwissLines(); });
+    document.addEventListener('fullscreenchange', function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } if ($('#swfs')) render(); else { applySwissFit(); drawSwissLines(); } });
     onRoute();
     await Store.init();
     render();
