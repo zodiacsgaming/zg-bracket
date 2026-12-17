@@ -335,13 +335,24 @@ a { color: var(--gold); }
 .brand-event { font-size: 26px; letter-spacing: .05em; padding-top: 0; }
 .brand { padding-top: 6px; }
 
+/* One line: CGS3 and the product name joined, nothing stacked underneath. */
+.brand-lock { flex-direction: row; align-items: baseline; gap: 8px; flex-wrap: nowrap; }
+.brand-top { flex-shrink: 0; }
+.brand-event { font-size: 23px; }
+.brand-text { font-size: 11.5px; letter-spacing: .06em; white-space: nowrap; opacity: 1; }
+
+/* Sized so the whole line fits the 240px sidebar without clipping. */
+.brand-lock { gap: 6px; }
+.brand-event { font-size: 21px; }
+.brand-text { font-size: 10.5px; letter-spacing: .04em; }
+
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="modal"></div>
 <div id="toast" aria-live="polite"></div>
-<script>window.ZG_SITE = {"api":"/api/data","viewerUrl":"https://zg-bracket.pages.dev/","staffUrl":"https://zg-bracket.pages.dev/staff/","title":"ZG Bracketing System","brand":"Tournament<br>Bracketing","event":"CGS3","staff":true};</script>
+<script>window.ZG_SITE = {"api":"/api/data","viewerUrl":"https://zg-bracket.pages.dev/","staffUrl":"https://zg-bracket.pages.dev/staff/","title":"ZG Bracketing System","brand":"Tournament Bracket","event":"CGS3","staff":true};</script>
 <script>
 /* ZG Tournament Bracket — bracket engine.
    Pure functions: no DOM, no database. The same file runs in the page and in node tests. */
