@@ -1567,12 +1567,59 @@ a { color: var(--gold); }
     var set = W.settingsOf(t.settings && t.settings.swiss);
     var maxR = W.maxRound(t);
     var all = t.matches || [];
-    var html = '<div class="swb-scroll"><div class="swb">';
 
+    /* Who each round sent through or out, so the result sits beside the round
+       that produced it. One outcome column at the far end would make a team
+       finishing in round 3 drag its line across every later column. */
+    var recAfter = [], doneIn = [];
+    for (var i = 0; i <= maxR; i++) {
+      recAfter[i] = W.records(t.participants, all.filter(function (m) { return Number(m.round) <= i; }));
+    }
+    function stateIn(rec, id) {
+      var r = rec[id]; if (!r) return 'active';
+      if (r.w >= set.winTarget) return 'advanced';
+      if (r.l >= set.lossTarget) return 'eliminated';
+      return 'active';
+    }
+    for (var r2 = 1; r2 <= maxR; r2++) {
+      var q = [], o = [];
+      Object.keys(recAfter[r2]).forEach(function (id) {
+        var was = stateIn(recAfter[r2 - 1], id), now = stateIn(recAfter[r2], id);
+        if (was === 'active' && now === 'advanced') q.push(recAfter[r2][id]);
+        if (was === 'active' && now === 'eliminated') o.push(recAfter[r2][id]);
+      });
+      var bySeed = function (a, b) { return a.seed - b.seed; };
+      doneIn[r2] = { through: q.sort(bySeed), out: o.sort(bySeed) };
+    }
+
+    function teamList(list, cls) {
+      if (!list.length) return '<div class="swb-none">Nobody<\/div>';
+      return list.map(function (x) {
+        var p = pmap[x.id] || { name: x.id };
+        return '<div class="swb-team ' + cls + '"><span class="sd">' + x.seed + '<\/span><span class="nm">' +
+          esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
+      }).join('');
+    }
+    function outcomeBoxes(fromRound) {
+      var d = doneIn[fromRound]; if (!d) return '';
+      var h = '';
+      if (d.through.length) {
+        h += '<div class="swb-group swb-through" data-swb="q' + fromRound + '"><div class="swb-grouphead"><b>Through<\/b>' +
+          '<span class="grow"><\/span><span class="muted small">' + d.through.length + '<\/span><\/div>' +
+          '<div class="swb-list">' + teamList(d.through, 'win') + '<\/div><\/div>';
+      }
+      if (d.out.length) {
+        h += '<div class="swb-group swb-out" data-swb="o' + fromRound + '"><div class="swb-grouphead"><b>Out<\/b>' +
+          '<span class="grow"><\/span><span class="muted small">' + d.out.length + '<\/span><\/div>' +
+          '<div class="swb-list">' + teamList(d.out, 'lose') + '<\/div><\/div>';
+      }
+      return h;
+    }
+
+    var html = '<div class="swb-scroll"><div class="swb">';
     for (var r = 1; r <= maxR; r++) {
       (function (round) {
-        var before = all.filter(function (m) { return Number(m.round) < round; });
-        var rec = W.records(t.participants, before);
+        var rec = recAfter[round - 1];
         var ms = all.filter(function (m) { return Number(m.round) === round; });
         var groups = {}, order = [];
         ms.forEach(function (m) {
@@ -1586,6 +1633,8 @@ a { color: var(--gold); }
           return B[0] - A[0] || A[1] - B[1];
         });
         html += '<div class="swb-col"><div class="swb-colhead">Round ' + round + '<\/div>';
+        /* what the round before settled, shown at the top of this column */
+        html += outcomeBoxes(round - 1);
         order.forEach(function (key) {
           var list = groups[key];
           var done = list.filter(function (m) { return E.isDone(m); }).length;
@@ -1599,27 +1648,12 @@ a { color: var(--gold); }
       })(r);
     }
 
-    /* the two ways out */
-    var rows = W.standings(t);
-    var through = rows.filter(function (x) { return x.state === 'advanced'; });
-    var out = rows.filter(function (x) { return x.state === 'eliminated'; });
-    html += '<div class="swb-col swb-end"><div class="swb-colhead">Outcome<\/div>' +
-      '<div class="swb-group swb-through" data-swb="through"><div class="swb-grouphead"><b>Through<\/b> <span class="muted small">' + set.winTarget + ' wins<\/span>' +
-      '<span class="grow"><\/span><span class="muted small">' + through.length + '<\/span><\/div><div class="swb-list">' +
-      (through.length ? through.map(function (x) {
-        var p = pmap[x.id] || { name: x.id };
-        return '<div class="swb-team win"><span class="sd">' + x.seed + '<\/span><span class="nm">' + esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
-      }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div>' +
-      '<div class="swb-group swb-out" data-swb="out"><div class="swb-grouphead"><b>Out<\/b> <span class="muted small">' + set.lossTarget + ' losses<\/span>' +
-      '<span class="grow"><\/span><span class="muted small">' + out.length + '<\/span><\/div><div class="swb-list">' +
-      (out.length ? out.map(function (x) {
-        var p = pmap[x.id] || { name: x.id };
-        return '<div class="swb-team lose"><span class="sd">' + x.seed + '<\/span><span class="nm">' + esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
-      }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div><\/div>';
+    /* the last round's own outcome */
+    var tail = outcomeBoxes(maxR);
+    if (tail) html += '<div class="swb-col swb-end"><div class="swb-colhead">Outcome<\/div>' + tail + '<\/div>';
 
     return html + '<\/div><\/div>';
   }
-
 
   /* ---- The lines between the record boxes ----
      Every box has exactly two ways out: win and move up a row, or lose and
@@ -1656,8 +1690,8 @@ a { color: var(--gold); }
       var round = Number(m[1]), w = Number(m[2]), l = Number(m[3]);
       var from = boxes[key];
       [
-        { to: (w + 1 >= set.winTarget) ? 'through' : 'r' + (round + 1) + ':' + (w + 1) + '-' + l, kind: 'win' },
-        { to: (l + 1 >= set.lossTarget) ? 'out' : 'r' + (round + 1) + ':' + w + '-' + (l + 1), kind: 'lose' }
+        { to: (w + 1 >= set.winTarget) ? ('q' + round) : ('r' + (round + 1) + ':' + (w + 1) + '-' + l), kind: 'win' },
+        { to: (l + 1 >= set.lossTarget) ? ('o' + round) : ('r' + (round + 1) + ':' + w + '-' + (l + 1)), kind: 'lose' }
       ].forEach(function (edge) {
         var t = boxes[edge.to]; if (!t) return;
         var x1 = from.x2, x2 = t.x1, mid = x1 + (x2 - x1) / 2;
