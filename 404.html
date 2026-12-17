@@ -304,13 +304,40 @@ h3 { font-size: 16px; }
 a { color: var(--gold); }
 .linkbtn { color: var(--gold); }
 
+/* ---- Brand lockup: ZG + the event, with the product name under it ---- */
+.brand { align-items: flex-start; }
+.brand-lock { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.brand-top { display: flex; align-items: center; gap: 7px; }
+/* A brighter cut of the strip: at 34px the full yellow-to-orange ramp reads
+   brown, so the small marks lead with the yellow and stop before the deep orange. */
+.brand-mark {
+  width: 34px; height: 30px; font-size: 17px;
+  background: linear-gradient(100deg, #ffd21a 0%, #fcc604 55%, #fcb004 100%);
+}
+.brand-event {
+  font-family: var(--font-head); font-weight: 800; font-size: 17px; letter-spacing: .06em;
+  color: #ffd21a; line-height: 1; padding-top: 1px;
+}
+.brand-staff {
+  font-family: var(--font-head); font-weight: 700; font-size: 12px; letter-spacing: .1em;
+  text-transform: uppercase; color: #050507; background: var(--red); line-height: 1;
+  padding: 4px 7px 3px; clip-path: var(--slant-s);
+}
+.brand-text { font-size: 12.5px; color: var(--white); opacity: .92; letter-spacing: .08em; line-height: 1.2; }
+.sidebar.collapsed .brand-event, .sidebar.collapsed .brand-staff { display: none; }
+
+/* The same brighter cut everywhere a small yellow mark or tag appears. */
+.chip-yellow, .btn-primary { background: linear-gradient(100deg, #ffd21a 0%, #fcc604 55%, #fcb004 100%); }
+.btn-primary:hover:not(:disabled) { background: linear-gradient(100deg, #ffdd4d 0%, #ffd21a 55%, #fcc604 100%); }
+.nav-item.active { color: #ffd21a; }
+
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="modal"></div>
 <div id="toast" aria-live="polite"></div>
-<script>window.ZG_SITE = {"api":"/api/data","viewerUrl":"https://zg-bracket.pages.dev/","staffUrl":"https://zg-bracket.pages.dev/staff/","title":"ZG Bracketing System","brand":"Bracketing<br>System","staff":false};</script>
+<script>window.ZG_SITE = {"api":"/api/data","viewerUrl":"https://zg-bracket.pages.dev/","staffUrl":"https://zg-bracket.pages.dev/staff/","title":"ZG Bracketing System","brand":"Tournament<br>Bracketing","event":"CGS3","staff":false};</script>
 <script>
 /* ZG Tournament Bracket — bracket engine.
    Pure functions: no DOM, no database. The same file runs in the page and in node tests. */
@@ -920,7 +947,12 @@ a { color: var(--gold); }
   function renderSidebar() {
     var r = state.route, t = state.t;
     var html = '<aside class="sidebar' + (state.sidebarCollapsed ? ' collapsed' : '') + '">';
-    html += '<div class="brand"><div class="brand-mark">ZG<\/div><div class="brand-text">' + esc(SITE.brand || 'Tournament<br>Bracket').replace('&lt;br&gt;', '<br>') + '<\/div><\/div>';
+    html += '<div class="brand"><div class="brand-lock">' +
+      '<div class="brand-top"><div class="brand-mark">ZG<\/div>' +
+      (SITE.event ? '<span class="brand-event">' + esc(SITE.event) + '<\/span>' : '') +
+      (IS_STAFF ? '<span class="brand-staff">Staff<\/span>' : '') + '<\/div>' +
+      '<div class="brand-text">' + esc(SITE.brand || 'Tournament<br>Bracketing').replace('&lt;br&gt;', '<br>') + '<\/div>' +
+      '<\/div><\/div>';
     html += navItem('tournaments', 'home', 'Tournaments', r.view === 'home');
     if (r.view === 'admin' && t) {
       html += '<div class="side-section">' + esc(t.name) + '<\/div>';
