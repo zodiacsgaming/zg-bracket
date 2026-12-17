@@ -350,6 +350,37 @@ a { color: var(--gold); }
 .brand-event { font-size: 21px; }
 .brand-text { font-size: 10.5px; letter-spacing: .04em; }
 
+/* ---- Match card: a clear cut down the middle ----
+   The two slots used to float as two rounded pills inside the card, which
+   read as one blur at bracket zoom. They are now full-width rows divided by
+   a real line, with the seed and the score in their own cells. */
+.mcard { padding: 0; gap: 0; overflow: hidden; }
+.mhead { padding: 3px 7px 2px; height: 17px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.02); }
+.mrow {
+  height: 22px; padding: 0; border-radius: 0; gap: 0;
+  border-left: 3px solid transparent;   /* winner marker lives here */
+}
+/* the cut between the two teams */
+.mrow + .mrow { border-top: 1px solid var(--line-2); }
+.mrow .sd {
+  width: 20px; height: 100%; display: flex; align-items: center; justify-content: center;
+  font-size: 9.5px; font-weight: 700; color: var(--muted-2);
+  border-right: 1px solid var(--line); background: rgba(0,0,0,.25); text-align: center;
+}
+.mrow .nm { padding: 0 7px; min-width: 0; }
+.mrow .sc {
+  width: 26px; height: 100%; display: flex; align-items: center; justify-content: center;
+  border-left: 1px solid var(--line); background: rgba(0,0,0,.25); font-size: 13px;
+}
+/* who won is readable at a glance, without colour alone carrying it */
+.mrow.win { background: rgba(252,184,8,.07); border-left-color: var(--gold); }
+.mrow.win .nm { color: var(--white); font-weight: 700; }
+.mrow.win .sc { color: var(--gold); font-weight: 800; }
+.mrow.lose .nm, .mrow.lose .sd, .mrow.lose .sc { color: var(--muted-2); }
+.mrow.hit { outline: 1px solid var(--gold); outline-offset: -1px; }
+/* the two rows share whatever height the card has, so no dead strip at the bottom */
+.mrow { flex: 1 1 0; height: auto; min-height: 0; }
+
 </style>
 </head>
 <body>
