@@ -1531,13 +1531,40 @@ a { color: var(--gold); }
       field('Description (shown on the public page)', '<textarea class="input" data-field="desc" maxlength="600"' + dis + '>' + esc(t.desc || '') + '<\/textarea>') +
       field('Rules (shown on the public page)', '<textarea class="input" data-field="rules" maxlength="4000"' + dis + '>' + esc(t.rules || '') + '<\/textarea>') +
       '<\/div>';
+    var sw = window.Swiss.settingsOf(s.swiss);
+    var swiss = isSwiss(t);
+    var lockFormat = hasBracket ? ' disabled' : dis;
+    var teamCount = (t.participants || []).filter(Boolean).length;
     html += '<div class="card"><h2>Format<\/h2>' +
-      '<label class="radio-card on"><input type="radio" checked disabled><span><b>Single elimination<\/b><br><span class="muted small">Lose once and you are out. Byes go to the top seeds. Optional third-place match.<\/span><\/span><\/label>' +
+      (hasBracket ? '<p class="muted small">The format is fixed once matches exist. Reset below to change it.<\/p>' : '') +
+      '<label class="radio-card ' + (swiss ? 'off' : 'on') + '"><input type="radio" name="fmt"' + (swiss ? '' : ' checked') + lockFormat +
+        ' data-action="setFormat" data-value="single"><span><b>Single elimination<\/b><br><span class="muted small">Lose once and you are out. Byes go to the top seeds. Optional third-place match.<\/span><\/span><\/label>' +
+      '<label class="radio-card ' + (swiss ? 'on' : 'off') + '"><input type="radio" name="fmt"' + (swiss ? ' checked' : '') + lockFormat +
+        ' data-action="setFormat" data-value="swiss"><span><b>Swiss stage<\/b><br><span class="muted small">Through at ' + sw.winTarget + ' wins, out at ' + sw.lossTarget +
+        ' losses. Paired by record and Buchholz, never the same opponent twice.<\/span><\/span><\/label>' +
       '<label class="radio-card off"><input type="radio" disabled><span><b>Double elimination<\/b> <span class="chip chip-gray">next<\/span><br><span class="muted small">Winners and losers brackets with a grand final.<\/span><\/span><\/label>' +
-      '<label class="radio-card off"><input type="radio" disabled><span><b>Round robin groups<\/b> <span class="chip chip-gray">next<\/span><br><span class="muted small">Groups with points and tiebreakers.<\/span><\/span><\/label>' +
-      '<label class="radio-card off"><input type="radio" disabled><span><b>Battle Royale points lobby<\/b> <span class="chip chip-gray">next<\/span><br><span class="muted small">Lobbies of 25 squads, placement + kills per map.<\/span><\/span><\/label>' +
-      '<label class="switch"><input type="checkbox" data-field="settings.thirdPlace"' + (s.thirdPlace ? ' checked' : '') + dis + '><span>Third-place match (semifinal losers)<\/span><\/label>' +
-      '<div class="field"><label>Seeding<\/label><div class="seg">' +
+      '<label class="radio-card off"><input type="radio" disabled><span><b>Battle Royale points lobby<\/b> <span class="chip chip-gray">next<\/span><br><span class="muted small">Lobbies of 25 squads, placement + kills per map.<\/span><\/span><\/label>';
+
+    if (swiss) {
+      var warn = window.Swiss.fieldWarning(teamCount, sw);
+      html += '<div class="grid-2">' +
+        '<div class="field"><label>Wins to go through<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.winTarget" value="' + sw.winTarget + '"' + lockFormat + '><\/div>' +
+        '<div class="field"><label>Losses to go out<\/label><input class="input" type="number" min="1" max="20" data-field="settings.swiss.lossTarget" value="' + sw.lossTarget + '"' + lockFormat + '><\/div>' +
+        '<\/div>' +
+        '<div class="grid-2">' +
+        '<div class="field"><label>Normal match<\/label>' + boSelect('settings.swiss.bo', sw.bo, lockFormat) + '<\/div>' +
+        '<div class="field"><label>Through-or-out match<\/label>' + boSelect('settings.swiss.boDecider', sw.boDecider, lockFormat) + '<\/div>' +
+        '<\/div>' +
+        (teamCount
+          ? '<p class="muted small">With ' + teamCount + ' teams at ' + sw.winTarget + '/' + sw.lossTarget + ', about <b>' +
+            window.Swiss.expectedAdvancing(teamCount, sw.winTarget, sw.lossTarget) + '<\/b> should come through.<\/p>'
+          : '<p class="muted small">Add the teams to see how many would come through.<\/p>') +
+        (warn ? '<div class="banner warn"><span>⚠️<\/span><span>' + esc(warn) + '<\/span><\/div>' : '');
+    } else {
+      html += '<label class="switch"><input type="checkbox" data-field="settings.thirdPlace"' + (s.thirdPlace ? ' checked' : '') + dis + '><span>Third-place match (semifinal losers)<\/span><\/label>';
+    }
+
+    html += '<div class="field"><label>Seeding<\/label><div class="seg">' +
       '<button data-action="setSeeding" data-value="order" class="' + ((s.seeding || 'order') === 'order' ? 'on' : '') + '"' + dis + '>List order<\/button>' +
       '<button data-action="setSeeding" data-value="random" class="' + (s.seeding === 'random' ? 'on' : '') + '"' + dis + '>Random on generate<\/button>' +
       '<\/div><span class="muted small">Seed 1 is the first team in the Teams list. Reorder there for manual seeding; CSV import = paste one team per line.<\/span><\/div>' +
@@ -1962,6 +1989,12 @@ a { color: var(--gold); }
     if (fieldName === 'name' && !String(value).trim()) { toast('Name cannot be empty.', 'err'); render(); return; }
     commit(function (t) {
       if (fieldName.indexOf('settings.bestOf.byRound.') === 0) { var rn = fieldName.slice('settings.bestOf.byRound.'.length); t.settings.bestOf = t.settings.bestOf || {}; t.settings.bestOf.byRound = t.settings.bestOf.byRound || {}; if (value === '') delete t.settings.bestOf.byRound[rn]; else t.settings.bestOf.byRound[rn] = Number(value); return; }
+      if (fieldName.indexOf('settings.swiss.') === 0) {
+        t.settings.swiss = t.settings.swiss || {};
+        var k = fieldName.slice('settings.swiss.'.length);
+        t.settings.swiss[k] = Math.max(1, Math.min(20, Number(value) || 1));
+        return;
+      }
       if (fieldName === 'settings.bestOf.default') { t.settings.bestOf = t.settings.bestOf || {}; t.settings.bestOf.default = Number(value); return; }
       setDeep(t, fieldName, typeof value === 'string' ? value.trim() : value);
     });
@@ -2016,6 +2049,14 @@ a { color: var(--gold); }
       });
       if (ok !== false && res.forcedRematch) toast('Round ' + res.round + ' drawn, but the field left no rematch-free pairing.', 'err');
       else if (ok !== false) toast('Round ' + res.round + ' drawn', 'ok');
+    },
+    setFormat: function (el) {
+      var v = el.getAttribute('data-value');
+      if (state.t && (state.t.matches || []).length) { toast('Matches already exist. Reset the bracket first.', 'err'); render(); return; }
+      commit(function (t) {
+        t.format = v === 'swiss' ? 'swiss' : 'single';
+        if (t.format === 'swiss') t.settings.swiss = Object.assign({}, window.Swiss.DEFAULTS, t.settings.swiss || {});
+      }, v === 'swiss' ? 'Format set to Swiss stage' : 'Format set to single elimination');
     },
     setSeeding: function (el) { var v = el.getAttribute('data-value'); commit(function (t) { t.settings.seeding = v; }); },
     addTeams: function () {
