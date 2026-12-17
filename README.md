@@ -2,8 +2,8 @@
 
 Live single-elimination brackets for Zodiacs Gaming tournaments.
 
-- **Players:** https://zg-bracket.pages.dev/ — view only, no sign-in, no account.
-- **Staff:** https://zg-bracket.pages.dev/staff/ — needs a password.
+- **Players:** https://tournament-bracket.pages.dev/ — view only, no sign-in, no account.
+- **Staff:** https://tournament-bracket.pages.dev/staff/ — needs a password.
 
 ## The two passwords
 
