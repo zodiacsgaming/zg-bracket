@@ -399,6 +399,10 @@ a { color: var(--gold); }
 .tbl tr.sw-advanced td { background: rgba(252,184,8,.06); }
 .tbl tr.sw-eliminated td { color: var(--muted-2); }
 .tbl tr.sw-eliminated td b { color: var(--muted); font-weight: 600; }
+.tablewrap.tall { max-height: 430px; overflow: auto; }
+.seg-wide { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.linkbtn.h2like { font-family: var(--font-head); font-size: 20px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: var(--white); text-decoration: none; }
+.linkbtn.h2like:hover { color: var(--gold); }
 
 </style>
 </head>
@@ -1080,7 +1084,7 @@ a { color: var(--gold); }
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -1431,25 +1435,64 @@ a { color: var(--gold); }
         '<\/div>';
     }
 
-    /* rounds, newest first */
+    /* ---- Who is going through: this is the Swiss answer to a bracket ---- */
+    var through = rows.filter(function (r) { return r.state === 'advanced'; });
+    var alive = rows.filter(function (r) { return r.state === 'active'; });
+    var out = rows.filter(function (r) { return r.state === 'eliminated'; });
+
+    html += '<div class="card"><div class="card-head"><h2>Standings<\/h2><span class="grow"><\/span>' +
+      '<span class="muted small">Sorted by record, then Buchholz &mdash; the strength of the teams already faced<\/span><\/div>' +
+      '<div class="seg seg-wide">' +
+      swissFilterBtn('all', 'All ' + rows.length) +
+      swissFilterBtn('through', 'Through ' + through.length) +
+      swissFilterBtn('alive', 'Still alive ' + alive.length) +
+      swissFilterBtn('out', 'Out ' + out.length) + '<\/div>';
+
+    var showRows = state.swissView === 'through' ? through
+      : state.swissView === 'alive' ? alive
+      : state.swissView === 'out' ? out : rows;
+    if (!showRows.length) {
+      html += '<div class="empty">No teams here yet.<\/div>';
+    } else {
+      html += '<div class="tablewrap tall"><table class="tbl"><thead><tr><th>#<\/th><th>Team<\/th><th>Seed<\/th><th>W<\/th><th>L<\/th><th>Buchholz<\/th><th>State<\/th><\/tr><\/thead><tbody>';
+      showRows.forEach(function (r, i) {
+        var p = pmap[r.id] || { name: r.id };
+        html += '<tr class="sw-' + r.state + '"><td class="muted">' + (i + 1) + '<\/td><td><b>' + esc(p.name) + '<\/b><\/td><td class="muted">' + r.seed + '<\/td>' +
+          '<td>' + r.w + '<\/td><td>' + r.l + '<\/td><td class="muted">' + (r.buchholz > 0 ? '+' : '') + r.buchholz + '<\/td>' +
+          '<td>' + (r.state === 'advanced' ? '<span class="badge b-ready">Through<\/span>' : r.state === 'eliminated' ? '<span class="badge b-completed">Out<\/span>' : '<span class="badge b-pending">Alive<\/span>') + '<\/td><\/tr>';
+      });
+      html += '<\/tbody><\/table><\/div>';
+    }
+    html += '<\/div>';
+
+    /* ---- the rounds, newest first; only the latest is open ---- */
     for (var rn = sum.rounds; rn >= 1; rn--) {
       var ms = (t.matches || []).filter(function (m) { return Number(m.round) === rn; });
       if (!ms.length) continue;
-      html += '<div class="card"><div class="card-head"><h2>Round ' + rn + '<\/h2><span class="grow"><\/span><span class="muted small">' +
-        ms.filter(function (m) { return E.isDone(m); }).length + ' / ' + ms.length + ' played<\/span><\/div><div class="swiss-grid">';
-      ms.forEach(function (m) { html += swissMatchCard(t, m, pmap); });
-      html += '<\/div><\/div>';
+      var played = ms.filter(function (m) { return E.isDone(m); }).length;
+      var isOpen = state.swissRound === 0 ? rn === sum.rounds : state.swissRound === rn;
+      html += '<div class="card"><div class="card-head">' +
+        '<button class="linkbtn h2like" data-action="swissToggleRound" data-round="' + rn + '">' + (isOpen ? '▾' : '▸') + ' Round ' + rn + '<\/button>' +
+        '<span class="grow"><\/span><span class="muted small">' + played + ' / ' + ms.length + ' played<\/span><\/div>';
+      if (isOpen) {
+        var openOnly = ms.filter(function (m) { return !E.isDone(m); });
+        var listed = state.swissOnlyOpen && openOnly.length ? openOnly : ms;
+        if (ms.length > 12) {
+          html += '<div class="seg seg-wide"><button data-action="swissOnlyOpen" data-value="0" class="' + (state.swissOnlyOpen ? '' : 'on') + '">All ' + ms.length + '<\/button>' +
+            '<button data-action="swissOnlyOpen" data-value="1" class="' + (state.swissOnlyOpen ? 'on' : '') + '">Still to play ' + openOnly.length + '<\/button><\/div>';
+        }
+        html += '<div class="swiss-grid">';
+        listed.forEach(function (m) { html += swissMatchCard(t, m, pmap); });
+        html += '<\/div>';
+      }
+      html += '<\/div>';
     }
+    return html;
+  }
 
-    html += '<div class="card"><div class="card-head"><h2>Standings<\/h2><span class="grow"><\/span><span class="muted small">Buchholz = how hard a road the team has had<\/span><\/div>' +
-      '<div class="tablewrap"><table class="tbl"><thead><tr><th>#<\/th><th>Team<\/th><th>Seed<\/th><th>W<\/th><th>L<\/th><th>Buchholz<\/th><th>State<\/th><\/tr><\/thead><tbody>';
-    rows.forEach(function (r, i) {
-      var p = pmap[r.id] || { name: r.id };
-      html += '<tr class="sw-' + r.state + '"><td class="muted">' + (i + 1) + '<\/td><td><b>' + esc(p.name) + '<\/b><\/td><td class="muted">' + r.seed + '<\/td>' +
-        '<td>' + r.w + '<\/td><td>' + r.l + '<\/td><td class="muted">' + (r.buchholz > 0 ? '+' : '') + r.buchholz + '<\/td>' +
-        '<td>' + (r.state === 'advanced' ? '<span class="badge b-ready">Through<\/span>' : r.state === 'eliminated' ? '<span class="badge b-completed">Out<\/span>' : '<span class="badge b-pending">Alive<\/span>') + '<\/td><\/tr>';
-    });
-    return html + '<\/tbody><\/table><\/div><\/div>';
+  function swissFilterBtn(v, label) {
+    var cur = state.swissView || 'all';
+    return '<button data-action="swissView" data-value="' + v + '" class="' + (cur === v ? 'on' : '') + '">' + esc(label) + '<\/button>';
   }
 
   function swissMatchCard(t, m, pmap) {
@@ -2058,6 +2101,9 @@ a { color: var(--gold); }
         if (t.format === 'swiss') t.settings.swiss = Object.assign({}, window.Swiss.DEFAULTS, t.settings.swiss || {});
       }, v === 'swiss' ? 'Format set to Swiss stage' : 'Format set to single elimination');
     },
+    swissView: function (el) { state.swissView = el.getAttribute('data-value'); render(); },
+    swissToggleRound: function (el) { var r = Number(el.getAttribute('data-round')); state.swissRound = state.swissRound === r ? -1 : r; render(); },
+    swissOnlyOpen: function (el) { state.swissOnlyOpen = el.getAttribute('data-value') === '1'; render(); },
     setSeeding: function (el) { var v = el.getAttribute('data-value'); commit(function (t) { t.settings.seeding = v; }); },
     addTeams: function () {
       var lines = state.draft.addTeams.split(/\r?\n|,|;/).map(function (s) { return s.trim(); }).filter(Boolean);
