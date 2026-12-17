@@ -432,6 +432,14 @@ a { color: var(--gold); }
 .swb-through .swb-grouphead { background: linear-gradient(100deg, rgba(252,198,4,.22), rgba(252,176,4,.1)); }
 .swb-out .swb-grouphead { background: rgba(227,38,43,.14); }
 
+/* A flex column that scrolls still shrinks its children by default, so a box
+   holding a hundred matches squashed every card to a few pixels. Nothing in
+   these lists may shrink; the box scrolls instead. */
+.swb-list > *, .swiss-grid > * { flex-shrink: 0; }
+.swb-m { flex: 0 0 auto; }
+.swb-m .mrow { height: 23px; min-height: 23px; flex: 0 0 23px; }
+.swb-list { max-height: 420px; }
+
 </style>
 </head>
 <body>
@@ -1112,7 +1120,7 @@ a { color: var(--gold); }
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: 'bracket', busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: (function () { try { return localStorage.getItem('zgb:swissLayout') || 'bracket'; } catch (e) { return 'bracket'; } })(), busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -2224,7 +2232,11 @@ a { color: var(--gold); }
         if (t.format === 'swiss') t.settings.swiss = Object.assign({}, window.Swiss.DEFAULTS, t.settings.swiss || {});
       }, v === 'swiss' ? 'Format set to Swiss stage' : 'Format set to single elimination');
     },
-    swissLayout: function (el) { state.swissLayout = el.getAttribute('data-value'); render(); },
+    swissLayout: function (el) {
+      state.swissLayout = el.getAttribute('data-value');
+      try { localStorage.setItem('zgb:swissLayout', state.swissLayout); } catch (e) { /* private mode */ }
+      render();
+    },
     swissView: function (el) { state.swissView = el.getAttribute('data-value'); render(); },
     swissToggleRound: function (el) { var r = Number(el.getAttribute('data-round')); state.swissRound = state.swissRound === r ? -1 : r; render(); },
     swissOnlyOpen: function (el) { state.swissOnlyOpen = el.getAttribute('data-value') === '1'; render(); },
