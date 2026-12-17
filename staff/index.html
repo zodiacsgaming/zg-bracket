@@ -2340,8 +2340,8 @@ a { color: var(--gold); }
       if (!box) return;
       try {
         var pr = box.requestFullscreen ? box.requestFullscreen() : null;
-        if (pr && pr.catch) pr.catch(function () { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); });
-      } catch (e) { toast('Fullscreen is not allowed here. Open the page in its own tab.', 'err'); }
+        if (pr && pr.catch) pr.catch(function () { toast('The browser refused fullscreen here. Press F11 for the browser\'s own fullscreen instead.', 'err'); });
+      } catch (e) { toast('The browser refused fullscreen here. Press F11 for the browser\'s own fullscreen instead.', 'err'); }
     },
     newTournament: function () { pushModal({ kind: 'new' }); },
     createTournament: async function () {
