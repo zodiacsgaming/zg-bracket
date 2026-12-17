@@ -381,6 +381,25 @@ a { color: var(--gold); }
 /* the two rows share whatever height the card has, so no dead strip at the bottom */
 .mrow { flex: 1 1 0; height: auto; min-height: 0; }
 
+/* ---- Swiss stage ---- */
+.swiss-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.swcard { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius-s); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
+.swcard.ro { cursor: default; }
+.swcard:hover:not(.ro) { border-color: var(--muted-2); }
+.swcard.st-live { border-color: var(--red); }
+.swcard.st-ready { border-color: rgba(252,184,8,.45); }
+.swcard .mrow { height: 26px; flex: 0 0 26px; }
+.swcard .mhead { display: flex; align-items: center; gap: 6px; }
+
+.tablewrap { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tbl th { font-family: var(--font-head); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.tbl tbody tr:hover { background: rgba(255,255,255,.03); }
+.tbl tr.sw-advanced td { background: rgba(252,184,8,.06); }
+.tbl tr.sw-eliminated td { color: var(--muted-2); }
+.tbl tr.sw-eliminated td b { color: var(--muted); font-weight: 600; }
+
 </style>
 </head>
 <body>
@@ -681,6 +700,313 @@ a { color: var(--gold); }
     setLive: setLive, forfeit: forfeit, disqualify: disqualify, cancel: cancel, downstream: downstream,
     affectedByReopen: affectedByReopen, reopen: reopen, applyBestOf: applyBestOf, label: label, roundsOf: roundsOf,
     summary: summary, shuffle: shuffle, find: find
+  };
+});
+
+</script>
+<script>
+/*
+  Swiss stage, major style: a team is through at <winTarget> wins and out at
+  <lossTarget> losses. Rounds cannot be drawn up in advance — each one depends
+  on the results before it — so this generates one round at a time.
+
+  Pairing follows the rule used at CS majors:
+    1. take every team still alive, grouped by its record (2-1, 1-2, …)
+    2. inside a group, order by Buchholz (the sum of the opponents' win-loss
+       differential — how hard a road the team has had), then by seed
+    3. pair the top of the group against the bottom, the second against the
+       second to last, and so on
+    4. never repeat a pairing; search for another arrangement when the
+       straight one would
+  A group with an odd number of teams floats its weakest team down to the next
+  group, as majors do. If the whole field is odd, the lowest team left takes a
+  bye, which counts as a win.
+
+  Pure: no DOM, no storage. Shared by the node tests and the browser.
+*/
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Swiss = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var DEFAULTS = { winTarget: 3, lossTarget: 3, bo: 1, boDecider: 3 };
+
+  function settingsOf(s) {
+    s = s || {};
+    return {
+      winTarget: Math.max(1, Math.min(20, Number(s.winTarget) || DEFAULTS.winTarget)),
+      lossTarget: Math.max(1, Math.min(20, Number(s.lossTarget) || DEFAULTS.lossTarget)),
+      bo: Number(s.bo) || DEFAULTS.bo,
+      boDecider: Number(s.boDecider) || DEFAULTS.boDecider
+    };
+  }
+
+  /* Every team's running record, built from the matches played so far. */
+  function records(participants, matches) {
+    var rec = {};
+    (participants || []).forEach(function (p, i) {
+      if (p) rec[p.id] = { id: p.id, seed: i + 1, w: 0, l: 0, opp: [], buchholz: 0, byes: 0 };
+    });
+    (matches || []).forEach(function (m) {
+      if (!isDone(m)) return;
+      var a = m.slots[0] && m.slots[0].pid, b = m.slots[1] && m.slots[1].pid;
+      if (m.bye) { if (a && rec[a]) { rec[a].w++; rec[a].byes++; } return; }
+      if (!a || !b || !rec[a] || !rec[b]) return;
+      var winner = m.winnerSlot === 0 ? a : b, loser = m.winnerSlot === 0 ? b : a;
+      rec[winner].w++; rec[loser].l++;
+      rec[a].opp.push(b); rec[b].opp.push(a);
+    });
+    Object.keys(rec).forEach(function (id) {
+      rec[id].buchholz = rec[id].opp.reduce(function (sum, o) {
+        return sum + (rec[o] ? rec[o].w - rec[o].l : 0);
+      }, 0);
+    });
+    return rec;
+  }
+
+  function isDone(m) {
+    return m && (m.status === 'completed' || m.status === 'forfeit' || m.status === 'dq' || m.bye);
+  }
+
+  function stateOf(r, set) {
+    if (r.w >= set.winTarget) return 'advanced';
+    if (r.l >= set.lossTarget) return 'eliminated';
+    return 'active';
+  }
+
+  /* Standings: through first, then still alive, then out; each block by record,
+     then Buchholz, then seed. */
+  function standings(t) {
+    var set = settingsOf(t.settings && t.settings.swiss);
+    var rec = records(t.participants, t.matches);
+    var rank = { advanced: 0, active: 1, eliminated: 2 };
+    return Object.keys(rec).map(function (id) {
+      var r = rec[id];
+      r.state = stateOf(r, set);
+      return r;
+    }).sort(function (a, b) {
+      if (rank[a.state] !== rank[b.state]) return rank[a.state] - rank[b.state];
+      if (b.w !== a.w) return b.w - a.w;
+      if (a.l !== b.l) return a.l - b.l;
+      if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
+      return a.seed - b.seed;
+    });
+  }
+
+  function playedBefore(rec, a, b) { return rec[a].opp.indexOf(b) >= 0; }
+
+  /* Pair the whole round at once.
+
+     Pairing group by group is what most simple implementations do, and it
+     corners itself: a group can be left holding two teams that have already
+     met while a legal swap existed one group away. So the search runs over the
+     entire ordered field. Preference still puts the major's shape first — the
+     same record, and inside it the top half against the bottom half — and only
+     reaches across records when nothing else is left. The first arrangement it
+     completes is therefore the major pairing whenever one is free of rematches.
+
+     A step budget keeps a pathological field from hanging the page; if it runs
+     out, the caller falls back to pairing straight down the order. */
+  function pairAll(list, rec, budget) {
+    var n = list.length;
+    if (n < 2) return [];
+    var used = new Array(n).fill(false);
+    var out = [];
+    var steps = { n: 0 };
+    var groupOf = list.map(function (r) { return r.w + '-' + r.l; });
+    /* where each record group starts and ends in the ordered list */
+    var spanStart = {}, spanEnd = {};
+    groupOf.forEach(function (g, i) {
+      if (spanStart[g] === undefined) spanStart[g] = i;
+      spanEnd[g] = i;
+    });
+
+    function candidates(i) {
+      var g = groupOf[i];
+      var size = spanEnd[g] - spanStart[g] + 1;
+      var ideal = i + Math.floor(size / 2); /* the half-split partner */
+      var list2 = [];
+      for (var j = i + 1; j < n; j++) {
+        if (used[j]) continue;
+        if (playedBefore(rec, list[i].id, list[j].id)) continue;
+        list2.push(j);
+      }
+      list2.sort(function (a, b) {
+        var sameA = groupOf[a] === g ? 0 : 1, sameB = groupOf[b] === g ? 0 : 1;
+        if (sameA !== sameB) return sameA - sameB;
+        return Math.abs(a - ideal) - Math.abs(b - ideal) || a - b;
+      });
+      return list2;
+    }
+
+    function walk(count) {
+      if (count >= n - 1) return true; /* 0 or 1 left over */
+      if (++steps.n > budget) return false;
+      var i = 0;
+      while (i < n && used[i]) i++;
+      if (i >= n) return true;
+      used[i] = true;
+      var cands = candidates(i);
+      for (var k = 0; k < cands.length; k++) {
+        var j = cands[k];
+        used[j] = true;
+        out.push([list[i], list[j]]);
+        if (walk(count + 2)) return true;
+        out.pop();
+        used[j] = false;
+      }
+      used[i] = false;
+      return false;
+    }
+
+    if (walk(0)) return out;
+    return null;
+  }
+
+  /* The pairings for the next round. Does not mutate the tournament. */
+  function nextRound(t) {
+    var set = settingsOf(t.settings && t.settings.swiss);
+    var rec = records(t.participants, t.matches);
+    var open = (t.matches || []).filter(function (m) { return !isDone(m) && m.status !== 'cancelled'; });
+    if (open.length) return { error: 'Finish the current round first: ' + open.length + ' match' + (open.length === 1 ? '' : 'es') + ' still open.' };
+
+    var alive = Object.keys(rec).map(function (id) { return rec[id]; })
+      .filter(function (r) { return stateOf(r, set) === 'active'; });
+    if (!alive.length) return { error: 'The Swiss stage is finished: every team is through or out.' };
+    var fieldSize = (t.participants || []).filter(Boolean).length;
+    if (!feasible(fieldSize, set)) {
+      return { error: 'With ' + set.winTarget + ' wins to advance and ' + set.lossTarget + ' losses to go out, a Swiss stage needs at least ' + minTeams(set) + ' teams. This one has ' + fieldSize + ', so teams would have to meet twice.' };
+    }
+    if (alive.length === 1) {
+      return { error: 'Only one team is still undecided, so it cannot be paired. Give it the last place by hand.' };
+    }
+
+    /* one ordered field: record first, then the road each team has had */
+    var ordered = alive.slice().sort(function (a, b) {
+      if (b.w !== a.w) return b.w - a.w;
+      if (a.l !== b.l) return a.l - b.l;
+      if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
+      return a.seed - b.seed;
+    });
+
+    /* an odd field means one team sits out; the weakest takes the bye */
+    var floater = null;
+    if (ordered.length % 2 === 1) floater = ordered.pop();
+
+    var pairs = pairAll(ordered, rec, 400000);
+    var forced = false;
+    if (!pairs) {
+      /* No rematch-free arrangement exists (or the search ran out of room).
+         Pair straight down the order rather than stall the stage, and say so. */
+      forced = true;
+      pairs = [];
+      for (var fi = 0; fi + 1 < ordered.length; fi += 2) pairs.push([ordered[fi], ordered[fi + 1]]);
+    }
+
+    var round = maxRound(t) + 1;
+    var matches = pairs.map(function (p, i) {
+      var decider = p[0].w === set.winTarget - 1 || p[0].l === set.lossTarget - 1;
+      return {
+        id: 'sw' + round + 'm' + i,
+        round: round,
+        kind: 'swiss',
+        status: 'ready',
+        bestOf: decider ? set.boDecider : set.bo,
+        decider: decider,
+        scores: [0, 0],
+        winnerSlot: null,
+        slots: [{ pid: p[0].id }, { pid: p[1].id }]
+      };
+    });
+    if (floater) {
+      matches.push({
+        id: 'sw' + round + 'bye', round: round, kind: 'swiss', status: 'completed',
+        bye: true, bestOf: 1, scores: [0, 0], winnerSlot: 0,
+        slots: [{ pid: floater.id }, { pid: null }]
+      });
+    }
+    return { round: round, matches: matches, forcedRematch: forced };
+  }
+
+  function maxRound(t) {
+    return (t.matches || []).reduce(function (n, m) { return Math.max(n, Number(m.round) || 0); }, 0);
+  }
+
+
+  /* A team can meet at most n-1 different opponents, and may need as many as
+     winTarget + lossTarget - 1 matches to be decided. So a field smaller than
+     winTarget + lossTarget cannot finish without rematches. */
+  function minTeams(set) { set = settingsOf(set); return set.winTarget + set.lossTarget; }
+  function feasible(n, set) { return n >= minTeams(set); }
+  /* Above the hard minimum there is still a band where the maths usually works
+     out but sometimes does not, and two teams end up meeting twice. Measured by
+     simulating every field size: at 3 wins / 3 losses, rematches stop appearing
+     from 14 teams up. */
+  function comfortableTeams(set) { set = settingsOf(set); return 2 * (set.winTarget + set.lossTarget) + 2; }
+  function fieldWarning(n, set) {
+    set = settingsOf(set);
+    if (!feasible(n, set)) {
+      return 'Too few teams: ' + set.winTarget + ' wins and ' + set.lossTarget + ' losses needs at least ' + minTeams(set) + ' teams, and this has ' + n + '.';
+    }
+    if (n < comfortableTeams(set)) {
+      return 'With only ' + n + ' teams at ' + set.winTarget + '/' + set.lossTarget + ', two teams may have to meet twice. ' + comfortableTeams(set) + ' or more avoids it.';
+    }
+    return '';
+  }
+
+  function summary(t) {
+    var set = settingsOf(t.settings && t.settings.swiss);
+    var rows = standings(t);
+    var open = (t.matches || []).filter(function (m) { return !isDone(m) && m.status !== 'cancelled'; }).length;
+    return {
+      rounds: maxRound(t),
+      openMatches: open,
+      advanced: rows.filter(function (r) { return r.state === 'advanced'; }).length,
+      eliminated: rows.filter(function (r) { return r.state === 'eliminated'; }).length,
+      active: rows.filter(function (r) { return r.state === 'active'; }).length,
+      done: rows.every(function (r) { return r.state !== 'active'; }),
+      settings: set
+    };
+  }
+
+  /* Roughly how many of N teams reach winTarget wins before lossTarget losses,
+     by simulating a coin-flip field. Shown before the stage starts so the
+     thresholds can be judged against the field size. */
+  function expectedAdvancing(n, winTarget, lossTarget) {
+    if (!(n > 1)) return 0;
+    var dist = {}; dist['0-0'] = 1;
+    for (var step = 0; step < 200; step++) {
+      var next = {}, moving = 0;
+      Object.keys(dist).forEach(function (k) {
+        var p = dist[k], parts = k.split('-'), w = +parts[0], l = +parts[1];
+        if (w >= winTarget || l >= lossTarget) { next[k] = (next[k] || 0) + p; return; }
+        moving += p;
+        var a = (w + 1) + '-' + l, b = w + '-' + (l + 1);
+        next[a] = (next[a] || 0) + p / 2;
+        next[b] = (next[b] || 0) + p / 2;
+      });
+      dist = next;
+      if (!moving) break;
+    }
+    var share = 0;
+    Object.keys(dist).forEach(function (k) { if (+k.split('-')[0] >= winTarget) share += dist[k]; });
+    return Math.round(share * n);
+  }
+
+  return {
+    DEFAULTS: DEFAULTS,
+    minTeams: minTeams,
+    feasible: feasible,
+    comfortableTeams: comfortableTeams,
+    fieldWarning: fieldWarning,
+    settingsOf: settingsOf,
+    records: records,
+    standings: standings,
+    nextRound: nextRound,
+    summary: summary,
+    maxRound: maxRound,
+    expectedAdvancing: expectedAdvancing
   };
 });
 
@@ -1007,7 +1333,7 @@ a { color: var(--gold); }
       html += '<div class="side-section">' + esc(t.name) + '<\/div>';
       html += navItem('t-' + t.id + '-setup', 'setup', 'Setup', r.tab === 'setup');
       html += navItem('t-' + t.id + '-teams', 'teams', 'Teams', r.tab === 'teams');
-      html += navItem('t-' + t.id + '-bracket', 'bracket', 'Bracket', r.tab === 'bracket');
+      html += navItem('t-' + t.id + '-bracket', 'bracket', isSwiss(t) ? 'Swiss' : 'Bracket', r.tab === 'bracket');
       html += navItem('t-' + t.id + '-matches', 'matches', 'Matches', r.tab === 'matches');
       html += navItem('t-' + t.id + '-share', 'share', 'Share', r.tab === 'share');
     }
@@ -1035,6 +1361,7 @@ a { color: var(--gold); }
     var tabs = ['setup', 'teams', 'bracket', 'matches', 'share'];
     return '<nav class="mobile-tabs" aria-label="Sections">' + tabs.map(function (tab) { return navBtn('t-' + t.id + '-' + tab, (r.tab === tab ? 'active' : ''), tab.charAt(0).toUpperCase() + tab.slice(1)); }).join('') + '<\/nav>';
   }
+  function isSwiss(t) { return !!(t && t.format === 'swiss'); }
   function canEdit() { return IS_STAFF && state.mode === 'write'; }          /* may enter results */
   function canManage() { return canEdit() && state.role === 'owner'; }        /* may create, delete, change teams */
   function modeBanner() {
@@ -1061,7 +1388,84 @@ a { color: var(--gold); }
     if (r.tab === 'teams') return renderTeams(t);
     if (r.tab === 'matches') return renderMatches(t);
     if (r.tab === 'share') return renderShare(t);
-    return renderBracketTab(t);
+    return isSwiss(t) ? renderSwiss(t) : renderBracketTab(t);
+  }
+
+
+  /* ---------- Swiss stage ---------- */
+  function renderSwiss(t) {
+    var W = window.Swiss;
+    var set = W.settingsOf(t.settings && t.settings.swiss);
+    var teams = (t.participants || []).filter(Boolean).length;
+    var sum = W.summary(t);
+    var rows = W.standings(t);
+    var pmap = pmapOf(t);
+    var warn = W.fieldWarning(teams, set);
+    var html = modeBanner();
+
+    html += '<div class="grid-stats">' +
+      stat(sum.rounds, 'Rounds played') +
+      stat(sum.active, 'Still alive') +
+      stat(sum.advanced + ' / ' + teams, 'Through (' + set.winTarget + ' wins)') +
+      stat(sum.eliminated, 'Out (' + set.lossTarget + ' losses)') + '<\/div>';
+
+    if (!teams) {
+      return html + '<div class="empty">Add the teams first, then start the Swiss stage.<\/div>';
+    }
+    if (warn) {
+      html += '<div class="banner warn"><span>⚠️<\/span><span>' + esc(warn) + '<\/span><\/div>';
+    }
+    if (!sum.rounds) {
+      html += '<div class="banner"><span>ℹ️<\/span><span>At ' + set.winTarget + ' wins to advance and ' + set.lossTarget +
+        ' losses to go out, about <b>' + W.expectedAdvancing(teams, set.winTarget, set.lossTarget) +
+        ' of ' + teams + '<\/b> teams should come through. Change it in Setup before the first round.<\/span><\/div>';
+    }
+
+    if (canManage()) {
+      var blocked = sum.openMatches > 0;
+      html += '<div class="row">' +
+        '<button class="btn btn-primary" data-action="swissNextRound" data-busy' + (blocked || sum.done ? ' disabled' : '') + '>' +
+        (sum.rounds ? 'Generate round ' + (sum.rounds + 1) : 'Start round 1') + '<\/button>' +
+        (blocked ? '<span class="muted small">' + sum.openMatches + ' match' + (sum.openMatches === 1 ? '' : 'es') + ' still open in round ' + sum.rounds + '.<\/span>' : '') +
+        (sum.done ? '<span class="muted small">Every team is through or out. The stage is finished.<\/span>' : '') +
+        '<\/div>';
+    }
+
+    /* rounds, newest first */
+    for (var rn = sum.rounds; rn >= 1; rn--) {
+      var ms = (t.matches || []).filter(function (m) { return Number(m.round) === rn; });
+      if (!ms.length) continue;
+      html += '<div class="card"><div class="card-head"><h2>Round ' + rn + '<\/h2><span class="grow"><\/span><span class="muted small">' +
+        ms.filter(function (m) { return E.isDone(m); }).length + ' / ' + ms.length + ' played<\/span><\/div><div class="swiss-grid">';
+      ms.forEach(function (m) { html += swissMatchCard(t, m, pmap); });
+      html += '<\/div><\/div>';
+    }
+
+    html += '<div class="card"><div class="card-head"><h2>Standings<\/h2><span class="grow"><\/span><span class="muted small">Buchholz = how hard a road the team has had<\/span><\/div>' +
+      '<div class="tablewrap"><table class="tbl"><thead><tr><th>#<\/th><th>Team<\/th><th>Seed<\/th><th>W<\/th><th>L<\/th><th>Buchholz<\/th><th>State<\/th><\/tr><\/thead><tbody>';
+    rows.forEach(function (r, i) {
+      var p = pmap[r.id] || { name: r.id };
+      html += '<tr class="sw-' + r.state + '"><td class="muted">' + (i + 1) + '<\/td><td><b>' + esc(p.name) + '<\/b><\/td><td class="muted">' + r.seed + '<\/td>' +
+        '<td>' + r.w + '<\/td><td>' + r.l + '<\/td><td class="muted">' + (r.buchholz > 0 ? '+' : '') + r.buchholz + '<\/td>' +
+        '<td>' + (r.state === 'advanced' ? '<span class="badge b-ready">Through<\/span>' : r.state === 'eliminated' ? '<span class="badge b-completed">Out<\/span>' : '<span class="badge b-pending">Alive<\/span>') + '<\/td><\/tr>';
+    });
+    return html + '<\/tbody><\/table><\/div><\/div>';
+  }
+
+  function swissMatchCard(t, m, pmap) {
+    var done = E.isDone(m);
+    var cls = 'swcard st-' + (m.bye ? 'bye' : m.status) + (canEdit() ? '' : ' ro');
+    var head = '<div class="mhead"><span class="mnum">' + esc(m.id.replace(/^sw/, 'R').replace('m', ' · M')) + '<\/span>' +
+      (m.decider ? '<span class="badge b-live">Decider<\/span>' : '') + '<span class="grow"><\/span>' + badge(m) + '<\/div>';
+    var body = '';
+    m.slots.forEach(function (sl, i) {
+      var p = sl.pid ? pmap[sl.pid] : null;
+      var rc = 'mrow' + (p ? '' : ' tbd') + (done && !m.bye ? (m.winnerSlot === i ? ' win' : ' lose') : '');
+      var score = done && !m.bye ? m.scores[i] : '';
+      body += '<div class="' + rc + '"><span class="sd">' + (p ? p._seed : '') + '<\/span><span class="nm">' +
+        esc(p ? p.name : (m.bye ? 'Bye' : 'TBD')) + '<\/span><span class="sc">' + esc(score) + '<\/span><\/div>';
+    });
+    return '<div class="' + cls + '"' + (canEdit() && !m.bye ? ' data-action="openMatch" data-id="' + esc(m.id) + '" role="button" tabindex="0"' : '') + '>' + head + body + '<\/div>';
   }
 
   function renderHome() {
@@ -1411,7 +1815,17 @@ a { color: var(--gold); }
       field('Team size', '<select class="input" id="ntSize">' + SIZES.map(function (g) { return '<option' + (g === '5v5' ? ' selected' : '') + '>' + esc(g) + '<\/option>'; }).join('') + '<\/select>') + '<\/div>' +
       '<div class="grid-2">' + field('Default series', '<select class="input" id="ntBo">' + BO_OPTIONS.map(function (b) { return '<option value="' + b + '"' + (b === 3 ? ' selected' : '') + '>Best of ' + b + '<\/option>'; }).join('') + '<\/select>') +
       '<label class="switch" style="align-self:end"><input type="checkbox" id="ntThird" checked><span>Third-place match<\/span><\/label><\/div>' +
-      '<p class="muted small">Format: single elimination. Double elimination, groups and Battle Royale lobbies come next.<\/p>' +
+      field('Format', '<select class="input" id="ntFormat"><option value="single">Single elimination<\/option><option value="swiss">Swiss stage (3-0 through, 0-3 out)<\/option><\/select>') +
+      '<div id="ntSwiss" class="hidden">' +
+      '<div class="grid-2">' +
+      field('Wins to go through', '<input class="input" id="ntSwWin" type="number" min="1" max="20" value="3">') +
+      field('Losses to go out', '<input class="input" id="ntSwLoss" type="number" min="1" max="20" value="3">') + '<\/div>' +
+      '<div class="grid-2">' +
+      field('Normal match', '<select class="input" id="ntSwBo">' + BO_OPTIONS.map(function (b) { return '<option value="' + b + '"' + (b === 1 ? ' selected' : '') + '>Best of ' + b + '<\/option>'; }).join('') + '<\/select>') +
+      field('Through-or-out match', '<select class="input" id="ntSwBoD">' + BO_OPTIONS.map(function (b) { return '<option value="' + b + '"' + (b === 3 ? ' selected' : '') + '>Best of ' + b + '<\/option>'; }).join('') + '<\/select>') + '<\/div>' +
+      '<p class="muted small">Rounds are drawn one at a time, because each one depends on the results before it. Pairing follows the major rule: same record, sorted by Buchholz, top half against bottom half, never the same opponent twice.<\/p>' +
+      '<\/div>' +
+      '<p class="muted small">Double elimination, groups and Battle Royale lobbies come next.<\/p>' +
       '<div class="row" style="justify-content:flex-end"><button class="btn" data-action="closeModal">Cancel<\/button><button class="btn btn-primary" data-action="createTournament" data-busy>Create<\/button><\/div>';
   }
   function settingsHTML(md) {
@@ -1536,6 +1950,7 @@ a { color: var(--gold); }
   document.addEventListener('change', function (ev) {
     var el = ev.target;
     if (el.id === 'importFile') { importFile(el.files && el.files[0]); return; }
+    if (el.id === 'ntFormat') { actions.pickFormat(); return; }
     var fieldName = el.getAttribute && el.getAttribute('data-field'); if (!fieldName || !state.t) return;
     var value = el.type === 'checkbox' ? el.checked : el.value;
     if (fieldName.indexOf('team:') === 0) {
@@ -1571,12 +1986,36 @@ a { color: var(--gold); }
       var name = ($('#ntName') || {}).value || ''; name = name.trim();
       if (!name) { toast('Give the tournament a name.', 'err'); return; }
       if (state.busy) return;
-      var t = { id: uid(8), name: name, game: $('#ntGame').value, teamSize: $('#ntSize').value, desc: '', rules: '', createdAt: Date.now(), participants: [], matches: [],
+      var format = ($('#ntFormat') || {}).value || 'single';
+      var t = { id: uid(8), name: name, game: $('#ntGame').value, teamSize: $('#ntSize').value, desc: '', rules: '', createdAt: Date.now(),
+        format: format, participants: [], matches: [],
         settings: { thirdPlace: $('#ntThird').checked, seeding: 'order', bestOf: { default: Number($('#ntBo').value), byRound: {} } } };
+      if (format === 'swiss') {
+        t.settings.swiss = {
+          winTarget: Math.max(1, Math.min(20, Number($('#ntSwWin').value) || 3)),
+          lossTarget: Math.max(1, Math.min(20, Number($('#ntSwLoss').value) || 3)),
+          bo: Number($('#ntSwBo').value) || 1,
+          boDecider: Number($('#ntSwBoD').value) || 3
+        };
+      }
       state.busy = true; renderBusy();
       try { await Store.create(t); popModal(); go('t-' + t.id + '-teams'); toast('Tournament created', 'ok'); }
       catch (e) { handleWriteError(e); }
       finally { state.busy = false; }
+    },
+    pickFormat: function () {
+      var box = $('#ntSwiss'), sel = $('#ntFormat');
+      if (box && sel) box.className = sel.value === 'swiss' ? '' : 'hidden';
+    },
+    swissNextRound: async function () {
+      var W = window.Swiss;
+      var res = W.nextRound(state.t);
+      if (res.error) { toast(res.error, 'err'); return; }
+      var ok = await commit(function (t) {
+        t.matches = (t.matches || []).concat(res.matches);
+      });
+      if (ok !== false && res.forcedRematch) toast('Round ' + res.round + ' drawn, but the field left no rematch-free pairing.', 'err');
+      else if (ok !== false) toast('Round ' + res.round + ' drawn', 'ok');
     },
     setSeeding: function (el) { var v = el.getAttribute('data-value'); commit(function (t) { t.settings.seeding = v; }); },
     addTeams: function () {
