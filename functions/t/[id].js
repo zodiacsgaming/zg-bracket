@@ -22,28 +22,33 @@ export async function onRequest(context) {
 
   /* The player page, exactly as it is published. */
   const page = await env.ASSETS.fetch(new Request(new URL('/index.html', url.origin), request));
-  if (!env.DB || !id) return page;
+  const mark = (r, why) => { const out = new Response(r.body, r); out.headers.set('x-zg-preview', why); return out; };
+  if (!env.DB) return mark(page, 'no-db');
+  if (!id) return mark(page, 'no-id');
 
-  let t = null;
+  let t = null, err = '';
   try {
     const row = await env.DB.prepare('SELECT body FROM state WHERE id = 1').first();
     if (row) {
       const all = JSON.parse(row.body).tournaments || {};
       t = all[id] || null;
     }
-  } catch (e) { /* fall through to the plain page */ }
-  if (!t || !t.name) return page;
+  } catch (e) { err = String(e && e.message || e).slice(0, 80); }
+  if (!t || !t.name) return mark(page, err ? 'error:' + err : 'not-found:' + id);
 
   const teams = (t.participants || []).filter(Boolean).length;
   const title = t.name + ' · ' + SITE_TITLE;
   const desc = [t.game, t.teamSize, teams ? teams + ' teams' : '', 'Live bracket by Zodiacs Gaming']
     .filter(Boolean).join(' · ');
 
-  return new HTMLRewriter()
+  const rewritten = new HTMLRewriter()
     .on('title', { element(el) { el.setInnerContent(title); } })
     .on('meta[name="description"]', { element(el) { el.setAttribute('content', desc); } })
     .on('meta[property="og:title"]', { element(el) { el.setAttribute('content', title); } })
     .on('meta[property="og:description"]', { element(el) { el.setAttribute('content', desc); } })
     .on('meta[property="og:url"]', { element(el) { el.setAttribute('content', url.href); } })
     .transform(page);
+  const out = new Response(rewritten.body, rewritten);
+  out.headers.set('x-zg-preview', 'rewritten');
+  return out;
 }

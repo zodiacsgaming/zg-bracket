@@ -28,7 +28,7 @@
 */
 
 /* Replaced at build time. Fixes when the claim window opened. */
-const BUILD_TIME = 1797484475666;
+const BUILD_TIME = 1797484828701;
 const CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const EMPTY = { tournaments: {} };
