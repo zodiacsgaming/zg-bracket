@@ -440,6 +440,19 @@ a { color: var(--gold); }
 .swb-m .mrow { height: 23px; min-height: 23px; flex: 0 0 23px; }
 .swb-list { max-height: 420px; }
 
+/* the lines between record boxes */
+.swb { position: relative; }
+.swb-lines { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; overflow: visible; }
+.swb-col { position: relative; z-index: 1; }
+.swl { fill: none; stroke-width: 1.5; }
+.swl.win { stroke: rgba(252,184,8,.55); }
+.swl.lose { stroke: rgba(227,38,43,.4); }
+/* room for the connectors to run in, and enough contrast to follow them */
+.swb { gap: 46px; }
+.swl { stroke-width: 2; }
+.swl.win { stroke: rgba(252,198,4,.85); }
+.swl.lose { stroke: rgba(227,38,43,.65); }
+
 </style>
 </head>
 <body>
@@ -1576,7 +1589,7 @@ a { color: var(--gold); }
         order.forEach(function (key) {
           var list = groups[key];
           var done = list.filter(function (m) { return E.isDone(m); }).length;
-          html += '<div class="swb-group"><div class="swb-grouphead"><b>' + esc(key) + '<\/b>' +
+          html += '<div class="swb-group" data-swb="r' + round + ':' + esc(key) + '"><div class="swb-grouphead"><b>' + esc(key) + '<\/b>' +
             '<span class="grow"><\/span><span class="muted small">' + done + ' / ' + list.length + '<\/span><\/div>' +
             '<div class="swb-list">';
           list.forEach(function (m) { html += swbMatch(t, m, pmap); });
@@ -1591,13 +1604,13 @@ a { color: var(--gold); }
     var through = rows.filter(function (x) { return x.state === 'advanced'; });
     var out = rows.filter(function (x) { return x.state === 'eliminated'; });
     html += '<div class="swb-col swb-end"><div class="swb-colhead">Outcome<\/div>' +
-      '<div class="swb-group swb-through"><div class="swb-grouphead"><b>Through<\/b> <span class="muted small">' + set.winTarget + ' wins<\/span>' +
+      '<div class="swb-group swb-through" data-swb="through"><div class="swb-grouphead"><b>Through<\/b> <span class="muted small">' + set.winTarget + ' wins<\/span>' +
       '<span class="grow"><\/span><span class="muted small">' + through.length + '<\/span><\/div><div class="swb-list">' +
       (through.length ? through.map(function (x) {
         var p = pmap[x.id] || { name: x.id };
         return '<div class="swb-team win"><span class="sd">' + x.seed + '<\/span><span class="nm">' + esc(p.name) + '<\/span><span class="sc">' + x.w + '-' + x.l + '<\/span><\/div>';
       }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div>' +
-      '<div class="swb-group swb-out"><div class="swb-grouphead"><b>Out<\/b> <span class="muted small">' + set.lossTarget + ' losses<\/span>' +
+      '<div class="swb-group swb-out" data-swb="out"><div class="swb-grouphead"><b>Out<\/b> <span class="muted small">' + set.lossTarget + ' losses<\/span>' +
       '<span class="grow"><\/span><span class="muted small">' + out.length + '<\/span><\/div><div class="swb-list">' +
       (out.length ? out.map(function (x) {
         var p = pmap[x.id] || { name: x.id };
@@ -1605,6 +1618,53 @@ a { color: var(--gold); }
       }).join('') : '<div class="swb-none">Nobody yet<\/div>') + '<\/div><\/div><\/div>';
 
     return html + '<\/div><\/div>';
+  }
+
+
+  /* ---- The lines between the record boxes ----
+     Every box has exactly two ways out: win and move up a row, or lose and
+     move down one. Where that step reaches the target it goes to Through or
+     Out instead. Drawn as an SVG laid over the columns and measured from the
+     boxes themselves, so it survives any column width or box height. */
+  function drawSwissLines() {
+    var wrap = document.querySelector('.swb'); if (!wrap) return;
+    var svg = wrap.querySelector('.swb-lines');
+    if (!svg) {
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'swb-lines');
+      wrap.insertBefore(svg, wrap.firstChild);
+    }
+    var base = wrap.getBoundingClientRect();
+    var W = Math.max(wrap.scrollWidth, Math.round(base.width));
+    var H = Math.max(wrap.scrollHeight, Math.round(base.height));
+    svg.setAttribute('width', W); svg.setAttribute('height', H);
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+    var boxes = {};
+    wrap.querySelectorAll('[data-swb]').forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      boxes[el.getAttribute('data-swb')] = {
+        x1: r.left - base.left, x2: r.right - base.left,
+        y: r.top - base.top + r.height / 2
+      };
+    });
+
+    var set = window.Swiss.settingsOf(state.t && state.t.settings && state.t.settings.swiss);
+    var parts = [];
+    Object.keys(boxes).forEach(function (key) {
+      var m = key.match(/^r(\d+):(\d+)-(\d+)$/); if (!m) return;
+      var round = Number(m[1]), w = Number(m[2]), l = Number(m[3]);
+      var from = boxes[key];
+      [
+        { to: (w + 1 >= set.winTarget) ? 'through' : 'r' + (round + 1) + ':' + (w + 1) + '-' + l, kind: 'win' },
+        { to: (l + 1 >= set.lossTarget) ? 'out' : 'r' + (round + 1) + ':' + w + '-' + (l + 1), kind: 'lose' }
+      ].forEach(function (edge) {
+        var t = boxes[edge.to]; if (!t) return;
+        var x1 = from.x2, x2 = t.x1, mid = x1 + (x2 - x1) / 2;
+        parts.push('<path class="swl ' + edge.kind + '" d="M' + x1 + ' ' + from.y + ' H' + mid + ' V' + t.y + ' H' + x2 + '"/>');
+      });
+    });
+    svg.innerHTML = parts.join('');
   }
 
   function swbMatch(t, m, pmap) {
@@ -1976,6 +2036,7 @@ a { color: var(--gold); }
 
   /* ---- after render: zoom and fit ---- */
   function afterRender() {
+    drawSwissLines();
     var sc = $('#bscroll'); if (!sc) return;
     if (state.zoomAuto) { state.zoom = fitZoom(sc); state.zoomAuto = false; }
     applyZoom();
