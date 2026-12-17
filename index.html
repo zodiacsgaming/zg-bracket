@@ -458,6 +458,18 @@ a { color: var(--gold); }
 .swfs:fullscreen .swb-list { max-height: calc(100vh - 230px); }
 .swfs:fullscreen .tablewrap.tall { max-height: calc(100vh - 230px); }
 
+/* Full-window, for when the browser refuses its own fullscreen. Below the
+   modal overlay (50) and the toast (60), above the sticky top bar (5). */
+body.bigon { overflow: hidden; }
+.card.big {
+  position: fixed; inset: 0; z-index: 40; margin: 0; border-radius: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.card.big > .card-head { flex: 0 0 auto; }
+.card.big .swb-scroll { flex: 1 1 auto; min-height: 0; }
+.card.big .swb-list { max-height: calc(100vh - 230px); }
+.card.big .tablewrap.tall { max-height: calc(100vh - 230px); }
+
 </style>
 </head>
 <body>
@@ -1138,7 +1150,7 @@ a { color: var(--gold); }
     route: { view: 'home' }, list: null, listError: null, t: null, tMissing: false, tError: null,
     mode: 'loading', canWrite: true, writeRefused: false, me: null,
     zoom: 1, zoomAuto: true, search: '', filter: 'all',
-    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: (function () { try { return localStorage.getItem('zgb:swissLayout') || 'bracket'; } catch (e) { return 'bracket'; } })(), busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
+    modal: [], draft: { addTeams: '' }, sidebarCollapsed: false, swissView: 'all', swissRound: 0, swissOnlyOpen: false, swissLayout: (function () { try { return localStorage.getItem('zgb:swissLayout') || 'bracket'; } catch (e) { return 'bracket'; } })(), big: false, bigTarget: null, busy: false, loadTimeout: false, keyError: '', role: null, claimed: true, claimOpen: false
   };
 
   /* ---------- store: this site's own /api/data ---------- */
@@ -1521,7 +1533,7 @@ a { color: var(--gold); }
 
     /* ---- how the stage is shown: the M6-style bracket, or a flat round list ---- */
     if (sum.rounds) {
-      html += '<div class="card swfs" id="swfs"><div class="card-head">' +
+      html += '<div class="card swfs' + (state.big ? ' big' : '') + '" id="swfs"><div class="card-head">' +
         '<h2>' + (state.swissLayout === 'list' ? 'Rounds' : 'Swiss bracket') + '<\/h2><span class="grow"><\/span>' +
         '<div class="seg"><button data-action="swissLayout" data-value="bracket" class="' + (state.swissLayout === 'list' ? '' : 'on') + '">Bracket<\/button>' +
         '<button data-action="swissLayout" data-value="list" class="' + (state.swissLayout === 'list' ? 'on' : '') + '">List<\/button><\/div>' +
@@ -1742,8 +1754,18 @@ a { color: var(--gold); }
 
   /* Enter and leave read from the browser's own state, so the label never
      disagrees with the screen. */
+  /* Fills the window with one card, for when the browser will not go fullscreen.
+     The browser's own bar stays; F11 hides that, and the line below says so. */
+  function setBig(on, id) {
+    state.big = !!on;
+    state.bigTarget = on ? (id || 'swfs') : null;
+    try { document.body.classList.toggle('bigon', state.big); } catch (e) {}
+    render();
+    if (on) toast('Press F11 to hide the browser bar too.', 'ok');
+  }
+
   function fullscreenBtn(target) {
-    var on = !!(typeof document !== 'undefined' && document.fullscreenElement);
+    var on = state.big || !!(typeof document !== 'undefined' && document.fullscreenElement);
     return '<button class="btn btn-sm" data-action="fullscreen" data-target="' + esc(target) + '">' +
       (on ? 'Exit fullscreen' : 'Fullscreen') + '<\/button>';
   }
@@ -2081,7 +2103,7 @@ a { color: var(--gold); }
         var SW = window.Swiss, sws = SW.summary(t), swSet = sws.settings;
         html += '<div class="grid-stats">' + stat(sws.rounds, 'Rounds played') + stat(sws.active, 'Still alive') +
           stat(sws.advanced, 'Through (' + swSet.winTarget + ' wins)') + stat(sws.eliminated, 'Out (' + swSet.lossTarget + ' losses)') + '<\/div>';
-        html += '<div class="card swfs" id="swfs"><div class="card-head"><h2>Swiss bracket<\/h2><span class="grow"><\/span>' +
+        html += '<div class="card swfs' + (state.big ? ' big' : '') + '" id="swfs"><div class="card-head"><h2>Swiss bracket<\/h2><span class="grow"><\/span>' +
           '<span class="muted small">Win and climb, lose and drop &mdash; through at ' + swSet.winTarget + ' wins, out at ' + swSet.lossTarget + ' losses<\/span>' +
           fullscreenBtn('swfs') + '<\/div>' +
           swissBracketHTML(t, pmap) + '<\/div>';
@@ -2277,6 +2299,7 @@ a { color: var(--gold); }
     if (actions[action]) { ev.preventDefault(); if (action === 'go') ev.stopPropagation(); actions[action](el, ev); }
   }, true);
   document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && state.big && !topModal()) { setBig(false); return; }
     if (ev.key === 'Escape' && topModal()) { var m = topModal(); if (m.kind === 'confirm') { m.resolve(false); popModal(); } else popModal(); }
     if (ev.key === 'Enter' && ev.target && ev.target.id === 'ntName') actions.createTournament();
     if (ev.key === 'Enter' && ev.target && ev.target.matches && ev.target.matches('.tcard')) { var h = ev.target.getAttribute('data-hash'); if (h) go(h); }
@@ -2331,17 +2354,27 @@ a { color: var(--gold); }
     zoomOut: function () { state.zoom = Math.max(0.2, Math.round((state.zoom - 0.1) * 100) / 100); applyZoom(); },
     zoomFit: function () { var sc = $('#bscroll'); if (sc) { state.zoom = fitZoom(sc); applyZoom(); } },
     fullscreen: function (el) {
+      /* The browser's own fullscreen needs a click it trusts, and it refuses often
+         enough (an installed window, an embedded view, a click it did not see as
+         one) that the button cannot depend on it. So: ask for real fullscreen, and
+         when that is refused, fill the window ourselves. Either way the button does
+         something, and the same button undoes it. */
       var id = (el && el.getAttribute('data-target')) || null;
       var box = (id && $('#' + id)) || $('#bfs') || $('#swfs') || $('#bscroll');
-      if (document.fullscreenElement) {
-        if (document.exitFullscreen) document.exitFullscreen();
-        return;
-      }
+      if (state.big) { setBig(false); return; }
+      if (document.fullscreenElement) { if (document.exitFullscreen) document.exitFullscreen(); return; }
       if (!box) return;
+      /* The request can also be accepted and then quietly do nothing, so the
+         promise is not the answer: what counts is whether the element actually
+         became the fullscreen one. Check shortly after, and fill the window if not. */
+      var settle = function () {
+        if (document.fullscreenElement !== box) setBig(true, id);
+      };
       try {
         var pr = box.requestFullscreen ? box.requestFullscreen() : null;
-        if (pr && pr.catch) pr.catch(function () { toast('The browser refused fullscreen here. Press F11 for the browser\'s own fullscreen instead.', 'err'); });
-      } catch (e) { toast('The browser refused fullscreen here. Press F11 for the browser\'s own fullscreen instead.', 'err'); }
+        if (pr && pr.then) pr.then(function () { setTimeout(settle, 60); }, function () { setBig(true, id); });
+        else setTimeout(settle, 250);
+      } catch (e) { setBig(true, id); }
     },
     newTournament: function () { pushModal({ kind: 'new' }); },
     createTournament: async function () {
